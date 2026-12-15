@@ -44,6 +44,41 @@ jobs:
           jq -r .deployedBytecode.object "$v" > /tmp/v2
           cmp /tmp/v1 /tmp/v2
 
+  diff:
+    name: Differential and coverage harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.2.3
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: tools/pqsign/go.sum
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # the OpenSSL the harness builds from source is most of its build
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: harness
+
+      # a new seed each run, printed in the report; a finding is saved with it
+      - name: Harness
+        run: make diff DIFF_ARGS="--keys 96 --seed ${{ github.run_id }}"
+
+      - name: Findings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-findings
+          path: harness/out/
+
   proofs:
     name: Lean proofs of the verifier's word arithmetic
     runs-on: ubuntu-latest

@@ -96,6 +96,31 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   to be, byte for byte, an opcode-level template it prints with `--show`.
 - **Gas**: `VERIFY_GAS_BOUND` is measured on a copy with every chain forced
   to its full length, and must sit within 2% above it.
+- **Differential and coverage harness** (`harness/`, Rust): random keys,
+  contexts and digests signed by RustCrypto's `slh-dsa`, OpenSSL and circl,
+  which must give the same bytes for the same randomizer; every signature
+  then run, unchanged and changed some 30 ways (bits, blocks, swapped
+  layers and FORS trees, parts of another signature by the same key, the
+  key's seed, root and context, lengths, the calldata laid out otherwise
+  or cut short), through the verifier's deployed code in revm and through
+  RustCrypto, OpenSSL, circl and Everleaf, which must all agree. Every call
+  must answer one of the two values, never revert, and stay under
+  `VERIFY_GAS_BOUND`; every well-formed one must enter all 245 chains, its
+  first layer's 35 digits FIPS 205's (`harness/src/fips205.rs`) whether it
+  is accepted or not. It records what of the bytecode ran, and
+  `--require-coverage` fails unless every instruction (but the chains'
+  `INVALID` padding) ran, every `JUMPI` went both ways, and every chain was
+  entered at every digit, by refused inputs and by accepted signatures.
+  Chain 33, the checksum's middle nibble, rarely takes most of its digits:
+  refused inputs are searched for each run, and valid signatures for
+  digits 3 to 10 were searched for once (`harness/vectors/chain33.json`,
+  made by `--grind-valid`) and are signed again every run, with a valid
+  signature ending in a zero byte: cut from the calldata, that byte reads
+  back as the same 0, so only the bounds check refuses it.
+  `--mutation-score N` checks the harness itself: N copies of the verifier,
+  each one byte changed (a constant, or an opcode swapped for a kin), must
+  each draw a finding from a short pass that the unchanged code passes
+  clean; it lists the survivors.
 - **Lean 4 proofs** (`proofs/`): the verifier's word arithmetic (the WOTS+
   checksum and the chains' entry offsets, the digest's fields, the FORS and
   authentication-path indices, every compressed address, `H_msg`'s inputs,
@@ -111,13 +136,16 @@ changed.
 ## Build and test
 
 Needs Foundry 1.2.3, Go 1.27 (for the test signer), Python 3 and jq. The
-proofs need [elan](https://github.com/leanprover/elan).
+proofs need [elan](https://github.com/leanprover/elan), the harness Rust
+1.85 or later, Perl and make (it builds its own OpenSSL, 3.5 or later being
+needed for SLH-DSA).
 
 ```sh
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
 make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
 make proofs    # Lean proofs, and a check that the Yul lines they model are in the source
+make diff      # differential and coverage harness; DIFF_ARGS="--keys 2000 --seed 5" for a longer run
 ```
 
 Forge builds one Yul file per project and can't `new` it:

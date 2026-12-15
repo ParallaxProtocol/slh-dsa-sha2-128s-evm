@@ -1,0 +1,83 @@
+[
+  {
+    "note": "chain 33 digit 3 in layer 0 (checksum 0x13d)",
+    "seed": "0xbe5a86103b540147ce764e67c2d2ec3814d4618f1f1a7eccdebce4b21b0cd2992b2e2ffaec452fb593279ba3739fae6b",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0xb577a066b45d1d152576d17e2d63d691d13056e66ed45f3d3aa4d841636a6c2c",
+    "opt_rand": "0x5ba0dbc5428196c4f5fe97cf16af8d2f",
+    "chain33": 3,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 4 in layer 0 (checksum 0x146)",
+    "seed": "0xafdfa4b36d74739fd4eedd24ed8c6118ee889fd9e9318c10474da520edf766c296a535b5b021721db035e552812acaae",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x78a5ee7cbf2b14dcffb48ab7bf484d0cb8ecb7f22b521eb3d0b96ca9108b55d4",
+    "opt_rand": "0x63fd86ab2760a90afb94015692067da6",
+    "chain33": 4,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 5 in layer 0 (checksum 0x158)",
+    "seed": "0x34eb522a0053f05e625e2006e76187d874bd5e47f1f0772d3d961c433cbb7b40b524160c7785873e2b86362f33baa03d",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x3ea291a21313c722c17aa3012df23730740849fa1045f0a27b07a66965255917",
+    "opt_rand": "0x010caca7336d4977c49d70281142fe26",
+    "chain33": 5,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 6 in layer 0 (checksum 0x161)",
+    "seed": "0x653963441d1afeb663cab18b63c6c9c69331b078ab00fb14ab4e182e91c99ee4513800eb0ffe781a99da660186412e56",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x6da9a5eaed0d200ce36bfcd45c8288f42b2d801ae85295fe9f375897e6ce86a7",
+    "opt_rand": "0x8d00fe5136dfb811394a3abcc386e7cd",
+    "chain33": 6,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 7 in layer 0 (checksum 0x7f)",
+    "seed": "0xc2759b7b88879162816f7b8bd3a077e75fc5698d29bae524035e5ecab2d22dea5f8caeb6d5ce75aeae4139eb2b0b4ee8",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x016204a968f6569408c96f297a915fb85f19484164164f69e3130af5096823de",
+    "opt_rand": "0x61e70401ef372a5aa7c46a429edcd251",
+    "chain33": 7,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 8 in layer 0 (checksum 0x86)",
+    "seed": "0x968221fa9de23581aff82cc111e1947794e1dd1308a2ee8eeb18704ed4009417ea5d9d24be7942ceb61a7eff328fee78",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0xebe2e20dca9c33365a51af60c9c72d0faba74af64d374269c94770314f211d81",
+    "opt_rand": "0x78c210f44ae82c51b72717b7ee05c6fb",
+    "chain33": 8,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 9 in layer 0 (checksum 0x97)",
+    "seed": "0xa680b452efa31278f73aa7a10c5b019620377ea9344b5249fbdff37c42d387cf82ba1245c2bb517af43b2c200b647b03",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0xb6c0bbb42d981f2033bcec3d4c1dcf7bba370c671da2b2b6f7549067f38f4ef3",
+    "opt_rand": "0x538c88345afe8340d0d0523593067160",
+    "chain33": 9,
+    "zero_tail": false
+  },
+  {
+    "note": "chain 33 digit 10 in layer 0 (checksum 0xa9)",
+    "seed": "0xd8c27720303f0df91629293c8e66aeef108e5126499d15f5430f8b442a0ad0ca9e327763d1a34f364724b5221a5b71dd",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x13ef32ebfc2c85635683da8c41b7983cc46834597013293fb46f2a1794090635",
+    "opt_rand": "0x43c71feb562b9621b6a08c7649193d8b",
+    "chain33": 10,
+    "zero_tail": false
+  },
+  {
+    "note": "a valid signature ending in a zero byte",
+    "seed": "0x11aec63ef16bbe4e8fa6ae525f89b9315110f2843a786af76639f5f90191f2c0bfba6e4ae6e93c88e21e48c74287918d",
+    "ctx": "0x706172616c6c61782f6163636f756e742f7631",
+    "digest": "0x55c21f8202f91b1c7e1fc78ecb1c981ce8de42750a52a62ecb67eef3cbbd6f0c",
+    "opt_rand": "0x8fcd031f2f10e85e7d8c7cb4755b8231",
+    "chain33": null,
+    "zero_tail": true
+  }
+]

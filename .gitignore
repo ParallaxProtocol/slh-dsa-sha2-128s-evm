@@ -5,5 +5,9 @@ out/
 # Test signer
 tools/bin/
 
+# Harness build and reports
+harness/target/
+harness/out/
+
 .env
 __pycache__/

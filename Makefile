@@ -1,4 +1,4 @@
-.PHONY: all tools build test test-ci check-opcodes check-chains test-copies proofs clean
+.PHONY: all tools build test test-ci check-opcodes check-chains test-copies proofs diff clean
 
 all: build test
 
@@ -35,6 +35,13 @@ test-copies:
 proofs:
 	cd proofs && lake build
 	./proofs/check-sync.sh
+
+# The differential and coverage harness (harness/, needs Rust): the deployed
+# code against RustCrypto, OpenSSL, circl and Everleaf, mutated inputs, and
+# the coverage it must reach. DIFF_ARGS for a longer or other run, e.g.
+# DIFF_ARGS="--keys 2000 --seed 5".
+diff: build tools
+	cd harness && cargo test --release && cargo run --release -- --require-coverage $(DIFF_ARGS)
 
 clean:
 	forge clean

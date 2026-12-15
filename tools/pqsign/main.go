@@ -6,9 +6,23 @@
 //	pqsign pk   <seed: 48 bytes hex>                      → 0x<32-byte public key>
 //	pqsign sign <seed> <digest: 32 bytes hex> [<16 bytes>] → 0x<7,856-byte signature>
 //	pqsign sign-ctx <seed> <message hex> <context hex> <16 bytes> → 0x<signature>
+//	pqsign serve
+//
+// serve reads requests from stdin, one a line, and answers each on its own
+// line of stdout, for the differential harness (harness/), which would spend
+// most of its time starting processes otherwise. Every argument is 0x-hex,
+// and may be empty ("0x"):
+//
+//	pk <seed: 48 bytes> → 0x<public key>
+//	sign <seed: 48 bytes> <message> <context> <16 bytes> → 0x<signature>
+//	verify <public key: 32 bytes> <message> <context> <signature> → 1 or 0
+//
+// verify answers 0 for a context over 255 bytes or a signature of the wrong
+// length, as FIPS 205's slh_verify does.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/hex"
 	"fmt"
@@ -41,7 +55,53 @@ func key(seed []byte) (slhdsa.PublicKey, slhdsa.PrivateKey) {
 	return pub, priv
 }
 
+func serve() {
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 1<<20), 1<<20)
+	out := bufio.NewWriter(os.Stdout)
+	for in.Scan() {
+		f := strings.Fields(in.Text())
+		switch {
+		case len(f) == 2 && f[0] == "pk":
+			pub, _ := key(decode(f[1], 48))
+			pk, _ := pub.MarshalBinary()
+			fmt.Fprintf(out, "0x%x\n", pk)
+		case len(f) == 5 && f[0] == "sign":
+			_, priv := key(decode(f[1], 48))
+			sig, err := slhdsa.SignRandomized(&priv, bytes.NewReader(decode(f[4], 16)),
+				slhdsa.NewMessage(decode(f[2], -1)), decode(f[3], -1))
+			if err != nil {
+				fail("sign: %v", err)
+			}
+			fmt.Fprintf(out, "0x%x\n", sig)
+		case len(f) == 5 && f[0] == "verify":
+			pub := slhdsa.PublicKey{ID: slhdsa.SHA2_128s}
+			if err := pub.UnmarshalBinary(decode(f[1], 32)); err != nil {
+				fail("public key: %v", err)
+			}
+			ok := slhdsa.Verify(&pub, slhdsa.NewMessage(decode(f[2], -1)), decode(f[4], -1), decode(f[3], -1))
+			if ok {
+				fmt.Fprintln(out, "1")
+			} else {
+				fmt.Fprintln(out, "0")
+			}
+		default:
+			fail("serve: bad request %q", in.Text())
+		}
+		if err := out.Flush(); err != nil {
+			fail("serve: %v", err)
+		}
+	}
+	if err := in.Err(); err != nil {
+		fail("serve: %v", err)
+	}
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "serve" {
+		serve()
+		return
+	}
 	if len(os.Args) < 3 {
 		fail("usage: pqsign pk|sign|sign-ctx <seed> ...")
 	}
