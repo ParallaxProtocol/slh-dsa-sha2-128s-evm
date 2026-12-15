@@ -379,4 +379,266 @@ theorem forsBlock12 (pk md idxTree idxLeaf : BitVec 256) :
 theorem forsBlock13 (pk md idxTree idxLeaf : BitVec 256) :
     Model.forsOpsBlock13 pk md idxTree idxLeaf = forsTree md 13 := rfl
 
+/-!
+## The 14 trees
+
+What each tree hashes, in terms of the memory the prefills leave (`memP`:
+the buffers' seed, padding and ADRSc prefixes) and the calldata (`cd`, the
+signature at `s`): tree i's secret value and authentication nodes are the
+signature's bytes at s + 16 + 208 · i, as FIPS 205 lays SIG_FORS out.
+-/
+
+/-- Where tree i's part of the signature is in SIG. -/
+def sigAt (i : Nat) : Nat := 0x7fe + 208 * sigSlot i
+
+/-- What tree i hashes: the walk's inputs, then the last level's, whose
+hash's first 16 bytes are its root. -/
+def treeSpec (H : List Byte → List Byte) (cd memP : Mem) (s : Nat) (md : BitVec 256) (i : Nat) :
+    List (List Byte) × List Byte :=
+  let X0 := Model.forsX i md
+  let in0 := rd memP 0 0x52 ++ (bytes X0).take 4 ++ rd cd (s + 16 + 208 * i) 16
+  walkSpec H (fun a => rd memP a 0x52) (fun a => rd cd (s + 16 + 208 * i + (a - sigAt i)) 16)
+    (treeLevels (sigAt i)) in0 (X0 >>> 1)
+
+def treeCalls (H : List Byte → List Byte) (cd memP : Mem) (s : Nat) (md : BitVec 256) (i : Nat) :
+    List (List Byte) :=
+  (treeSpec H cd memP s md i).1 ++ [(treeSpec H cd memP s md i).2]
+
+def rootOf (H : List Byte → List Byte) (cd memP : Mem) (s : Nat) (md : BitVec 256) (i : Nat) :
+    List Byte := (H (treeSpec H cd memP s md i).2).take 16
+
+/-- A sub-window of two equal windows is equal. -/
+theorem rd_sub (m : Mem) (a n j k : Nat) (hjk : j + k ≤ n) :
+    rd m (a + j) k = ((rd m a n).drop j).take k := by
+  apply List.ext_getElem
+  · simp; omega
+  · intro x h1 h2
+    simp only [rd, List.getElem_map, List.getElem_range, List.getElem_take, List.getElem_drop]
+    congr 1; omega
+
+theorem rd_win (m m' : Mem) (a b n j k : Nat) (h : rd m a n = rd m' b n) (hjk : j + k ≤ n) :
+    rd m (a + j) k = rd m' (b + j) k := by
+  rw [rd_sub m a n j k hjk, rd_sub m' b n j k hjk, h]
+
+theorem treeLevels_mem (sig : Nat) (l : Lv) (h : l ∈ treeLevels sig) :
+    ∃ k < 12, l.B' = heights.getD k 0 ∧ l.src = sig + 16 * (k + 1) := by
+  simp only [treeLevels, List.mem_map, List.mem_range] at h
+  obtain ⟨k, hk, rfl⟩ := h
+  exact ⟨k, hk, rfl, rfl⟩
+
+/-- The buffers whose prefixes the trees read. -/
+def prefixes : List Nat := 0 :: heights
+
+theorem heights_mem : ∀ k < 12, heights.getD k 0 ∈ prefixes := by decide
+
+theorem treeStep (H : List Byte → List Byte) (cd : Mem) (s : Nat) (hHL : ∀ x, (H x).length = 32)
+    (memP : Mem) (md : BitVec 256) (i : Nat) (hi : i < 14) (st : St)
+    (hPre : ∀ B ∈ prefixes, rd st.mem B 0x52 = rd memP B 0x52)
+    (hSig : rd st.mem (sigAt i) 208 = rd cd (s + 16 + 208 * i) 208) :
+    let st' := run H cd s st (forsTree md i)
+    st'.calls = st.calls ++ treeCalls H cd memP s md i ∧
+      rd st'.mem (0xd6 + 16 * i) 16 = rootOf H cd memP s md i ∧
+      ∀ a k, leafMisses a k = true → (treeLevels (sigAt i)).all (fun l => l.misses a k) = true →
+        (a + k ≤ 0xd6 + 16 * i ∨ 0xd6 + 16 * i + 32 ≤ a) → rd st'.mem a k = rd st.mem a k := by
+  intro st'
+  have hslot : sigSlot i < 4 := by unfold sigSlot; split <;> (try split) <;> omega
+  obtain ⟨hs, hg, hl⟩ := tree_addresses (sigSlot i) hslot
+  obtain ⟨c, root, fr⟩ := tree H cd s hHL st (Model.forsX i md) (sigAt i) (0xd6 + 16 * i) hs hg hl
+  -- the tree's reads, in terms of memP and the calldata
+  have spec : walkSpec H (fun a => rd st.mem a 0x52) (fun a => (rd st.mem a 32).take 16)
+      (treeLevels (sigAt i))
+      (rd st.mem 0 0x52 ++ (bytes (Model.forsX i md)).take 4 ++ rd st.mem (sigAt i) 16)
+      (Model.forsX i md >>> 1) = treeSpec H cd memP s md i := by
+    have h0 : rd st.mem 0 0x52 = rd memP 0 0x52 := hPre 0 (by simp [prefixes])
+    have hsk : rd st.mem (sigAt i) 16 = rd cd (s + 16 + 208 * i) 16 := by
+      simpa using rd_win _ _ _ _ _ 0 16 hSig (by omega)
+    rw [h0, hsk]
+    apply walkSpec_congr
+    intro l hl2
+    obtain ⟨k, hk, hB, hsrc⟩ := treeLevels_mem _ l hl2
+    refine ⟨hPre _ ?_, ?_⟩
+    · rw [hB]; exact heights_mem k hk
+    · rw [rd_take _ _ _ _ (by omega), hsrc,
+        rd_win _ _ _ _ _ (16 * (k + 1)) 16 hSig (by omega)]
+      congr 1; omega
+  have e : st' = run H cd s st (treeOps (Model.forsX i md) (sigAt i) (0xd6 + 16 * i)) := rfl
+  refine ⟨?_, ?_, ?_⟩
+  · rw [e, c, spec]; simp [treeCalls, List.append_assoc]
+  · rw [e, root, spec]; rfl
+  · intro a k h1 h2 h3; rw [e]; exact fr a k h1 h2 h3
+
+/-- SIG's chunks: which one holds tree i, where in the signature it starts,
+how long it is. -/
+def chunkOf (i : Nat) : Nat := if i < 4 then 0 else if i < 8 then 1 else if i < 11 then 2 else 3
+def chunkOff : Nat → Nat | 0 => 16 | 1 => 848 | 2 => 1680 | _ => 2304
+def chunkLen : Nat → Nat | 0 => 832 | 1 => 832 | _ => 624
+
+/-- Tree i's writes miss `k` bytes at `a`. -/
+def treeMisses (i a k : Nat) : Bool :=
+  leafMisses a k && (treeLevels (sigAt i)).all (fun l => l.misses a k) &&
+    (a + k ≤ 0xd6 + 16 * i || 0xd6 + 16 * i + 32 ≤ a)
+
+/-- What the trees don't write, checked for each: the prefixes while a tree
+remains to read them (tree 13's root spills over H_11's seed, read no
+more), T's prefix, the roots before, and the chunk of SIG; and where tree
+i's part of the signature is in its chunk. -/
+theorem frame_facts : ∀ i < 14,
+    (i + 1 < 14 → prefixes.all (fun B => treeMisses i B 0x52) = true) ∧
+      treeMisses i 0x80 0x36 = true ∧
+      (List.range i).all (fun j => treeMisses i (0xd6 + 16 * j) 16) = true ∧
+      treeMisses i 0x7fe (chunkLen (chunkOf i)) = true ∧
+      208 * sigSlot i + 208 ≤ chunkLen (chunkOf i) ∧
+      chunkOff (chunkOf i) + 208 * sigSlot i = 16 + 208 * i := by
+  decide
+
+/-- After the first i trees: the prefixes as the prefills left them (while
+trees remain), T's prefix too, the i roots in their slots, and the calls
+the trees made. -/
+structure Inv (H : List Byte → List Byte) (cd memP : Mem) (s : Nat) (md : BitVec 256)
+    (base : List (List Byte)) (st : St) (i : Nat) : Prop where
+  pre : i < 14 → ∀ B ∈ prefixes, rd st.mem B 0x52 = rd memP B 0x52
+  tk : rd st.mem 0x80 0x36 = rd memP 0x80 0x36
+  roots : ∀ j < i, rd st.mem (0xd6 + 16 * j) 16 = rootOf H cd memP s md j
+  calls : st.calls = base ++ (List.range i).flatMap (treeCalls H cd memP s md)
+
+/-- SIG holds chunk c of the signature. -/
+def SigOK (cd : Mem) (s : Nat) (st : St) (c : Nat) : Prop :=
+  rd st.mem 0x7fe (chunkLen c) = rd cd (s + chunkOff c) (chunkLen c)
+
+theorem treeInv (H : List Byte → List Byte) (cd : Mem) (s : Nat) (hHL : ∀ x, (H x).length = 32)
+    (memP : Mem) (md : BitVec 256) (base : List (List Byte)) (i : Nat) (hi : i < 14) (st : St)
+    (hI : Inv H cd memP s md base st i) (hS : SigOK cd s st (chunkOf i)) :
+    Inv H cd memP s md base (run H cd s st (forsTree md i)) (i + 1) ∧
+      SigOK cd s (run H cd s st (forsTree md i)) (chunkOf i) := by
+  obtain ⟨fPre, fTk, fRoots, fSig, fIn, fOff⟩ := frame_facts i hi
+  have hSig : rd st.mem (sigAt i) 208 = rd cd (s + 16 + 208 * i) 208 := by
+    have := rd_win _ _ _ _ _ (208 * sigSlot i) 208 hS fIn
+    simp only [sigAt]; rw [this, Nat.add_assoc, fOff, ← Nat.add_assoc]
+  obtain ⟨c, root, fr⟩ := treeStep H cd s hHL memP md i hi st (hI.pre hi) hSig
+  have keep : ∀ a k, treeMisses i a k = true →
+      rd (run H cd s st (forsTree md i)).mem a k = rd st.mem a k := by
+    intro a k h
+    simp only [treeMisses, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    exact fr a k h.1.1 h.1.2 h.2
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_⟩
+  · intro hi1 B hB
+    rw [keep B 0x52 (List.all_eq_true.mp (fPre hi1) B hB), hI.pre hi B hB]
+  · rw [keep _ _ fTk, hI.tk]
+  · intro j hj
+    by_cases hji : j < i
+    · rw [keep _ _ (List.all_eq_true.mp fRoots j (List.mem_range.mpr hji)), hI.roots j hji]
+    · have : j = i := by omega
+      subst this; exact root
+  · rw [c, hI.calls, List.range_succ, List.flatMap_append]; simp
+  · unfold SigOK; rw [keep _ _ fSig]; exact hS
+
+theorem copyInv (H : List Byte → List Byte) (cd : Mem) (s : Nat) (memP : Mem) (md : BitVec 256)
+    (base : List (List Byte)) (i c : Nat) (hi : i ≤ 14) (st : St) (hI : Inv H cd memP s md base st i)
+    (hfar : ∀ B ∈ prefixes, B + 0x52 ≤ 0x7fe) :
+    Inv H cd memP s md base (run H cd s st [.cdcopy 0x7fe (chunkOff c) (chunkLen c)]) i ∧
+      SigOK cd s (run H cd s st [.cdcopy 0x7fe (chunkOff c) (chunkLen c)]) c := by
+  simp only [run_cons, run_nil, step]
+  have keep : ∀ a k, a + k ≤ 0x7fe → rd (wr st.mem 0x7fe (rd cd (s + chunkOff c) (chunkLen c))) a k =
+      rd st.mem a k := fun a k h => rd_wr_out _ _ _ _ _ (Or.inl h)
+  refine ⟨⟨?_, ?_, ?_, hI.calls⟩, ?_⟩
+  · intro hi B hB; rw [keep _ _ (hfar B hB), hI.pre hi B hB]
+  · rw [keep _ _ (by omega), hI.tk]
+  · intro j hj
+    rw [keep _ _ (by omega), hI.roots j hj]
+  · unfold SigOK
+    have := rd_wr_self st.mem 0x7fe (rd cd (s + chunkOff c) (chunkLen c))
+    simpa using this
+
+theorem rd_wr_self' (m : Mem) (a : Nat) (bs : List Byte) (n : Nat) (h : bs.length = n) :
+    rd (wr m a bs) a n = bs := by subst h; exact rd_wr_self m a bs
+
+theorem prefixes_far : ∀ B ∈ prefixes, B + 0x52 ≤ 0x7fe := by decide
+
+/-- `n` slots of 16 bytes from `a`, read at once. -/
+theorem rd_slots (m : Mem) (a : Nat) (R : Nat → List Byte) :
+    ∀ n, (∀ j < n, rd m (a + 16 * j) 16 = R j) → rd m a (16 * n) = (List.range n).flatMap R
+  | 0, _ => rfl
+  | n + 1, h => by
+    rw [show 16 * (n + 1) = 16 * n + 16 by omega, rd_add, rd_slots m a R n (fun j hj => h j (by omega)),
+      h n (by omega), List.range_succ, List.flatMap_append]
+    simp
+
+/-- The prefills write no hash, and leave SIG holding the first chunk. -/
+theorem seg0 (H : List Byte → List Byte) (cd : Mem) (s : Nat) (st0 : St) (pk md idxTree idxLeaf : BitVec 256) :
+    (run H cd s st0 (Model.forsOpsSeg0 pk md idxTree idxLeaf)).calls = st0.calls ∧
+      SigOK cd s (run H cd s st0 (Model.forsOpsSeg0 pk md idxTree idxLeaf)) 0 := by
+  simp only [Model.forsOpsSeg0, run_cons, run_nil]
+  refine ⟨by simp only [step], ?_⟩
+  unfold SigOK
+  simp only [step, chunkLen, chunkOff]
+  exact rd_wr_self' _ _ _ _ (rd_length _ _ _)
+
+/-- T_k: the FORS_ROOTS address, then the hash over T: T's prefix, the
+address and the 14 roots. -/
+theorem tkStep (H : List Byte → List Byte) (cd : Mem) (s : Nat) (memP : Mem) (md : BitVec 256)
+    (base : List (List Byte)) (idxTree idxLeaf pk : BitVec 256) (st : St)
+    (I : Inv H cd memP s md base st 14) :
+    (run H cd s st (Model.forsOpsSeg4 pk md idxTree idxLeaf)).calls =
+      base ++ (List.range 14).flatMap (treeCalls H cd memP s md) ++
+        [rd memP 0x80 0x36 ++ bytes (Model.forsRootsAdrs idxTree idxLeaf) ++
+          (List.range 14).flatMap (rootOf H cd memP s md)] := by
+  simp only [Model.forsOpsSeg4, run_cons, run_nil, step, Addr.at]
+  rw [I.calls]
+  have hT : rd (wr st.mem 0xb6 (bytes (Model.forsRootsAdrs idxTree idxLeaf))) 0x80 310 =
+      rd memP 0x80 0x36 ++ bytes (Model.forsRootsAdrs idxTree idxLeaf) ++
+        (List.range 14).flatMap (rootOf H cd memP s md) := by
+    rw [show (310 : Nat) = 0x36 + 32 + 16 * 14 from rfl, rd_add, rd_add,
+      rd_wr_out _ _ _ 0x80 0x36 (by simp), rd_wr_in _ _ _ (0x80 + 0x36) 32 (by omega) (by simp),
+      rd_wr_out _ _ _ (0x80 + 0x36 + 32) (16 * 14) (by simp), I.tk,
+      rd_slots _ _ _ 14 (fun j hj => I.roots j hj)]
+    simp [List.take_of_length_le]
+  simp only [Model.forsRootsAdrs] at hT ⊢
+  rw [hT]
+
+/-- **The FORS section.** Run from any state, with any hash function H,
+the verifier's FORS code (Model.forsOps, generated) makes exactly these
+SHA-256 calls: each of the 14 trees' 13 (`treeCalls`: F over its secret
+value, then each level over the buffer's prefix, the tree index and the
+node and authentication node in FIPS 205's order, its secret value and
+authentication nodes the signature's bytes at s + 16 + 208 · i), then T_k
+over T's prefix, the FORS_ROOTS address and the 14 roots. `memP` is the
+memory the prefills leave, whose buffer prefixes the trees read. -/
+theorem fors (H : List Byte → List Byte) (cd : Mem) (s : Nat) (hHL : ∀ x, (H x).length = 32)
+    (st0 : St) (pk md idxTree idxLeaf : BitVec 256) :
+    let memP := (run H cd s st0 (Model.forsOpsSeg0 pk md idxTree idxLeaf)).mem
+    (run H cd s st0 (Model.forsOps pk md idxTree idxLeaf)).calls =
+      st0.calls ++ (List.range 14).flatMap (treeCalls H cd memP s md) ++
+        [rd memP 0x80 0x36 ++ bytes (Model.forsRootsAdrs idxTree idxLeaf) ++
+          (List.range 14).flatMap (rootOf H cd memP s md)] := by
+  intro memP
+  obtain ⟨c0, S⟩ := seg0 H cd s st0 pk md idxTree idxLeaf
+  have I : Inv H cd memP s md st0.calls (run H cd s st0 (Model.forsOpsSeg0 pk md idxTree idxLeaf)) 0 :=
+    ⟨fun _ _ _ => rfl, rfl, fun j hj => absurd hj (Nat.not_lt_zero _), by simp [c0]⟩
+  simp only [Model.forsOps, forsBlock0, forsBlock1, forsBlock2, forsBlock3, forsBlock4, forsBlock5,
+    forsBlock6, forsBlock7, forsBlock8, forsBlock9, forsBlock10, forsBlock11, forsBlock12, forsBlock13,
+    run_append]
+  -- the copies between the chunks, as copyInv states them
+  have e1 : Model.forsOpsSeg1 pk md idxTree idxLeaf = [.cdcopy 0x7fe (chunkOff 1) (chunkLen 1)] := rfl
+  have e2 : Model.forsOpsSeg2 pk md idxTree idxLeaf = [.cdcopy 0x7fe (chunkOff 2) (chunkLen 2)] := rfl
+  have e3 : Model.forsOpsSeg3 pk md idxTree idxLeaf = [.cdcopy 0x7fe (chunkOff 3) (chunkLen 3)] := rfl
+  rw [e1, e2, e3]
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 0 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 1 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 2 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 3 (by decide) _ I S
+  obtain ⟨I, S⟩ := copyInv H cd s memP md st0.calls 4 1 (by decide) _ I prefixes_far
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 4 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 5 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 6 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 7 (by decide) _ I S
+  obtain ⟨I, S⟩ := copyInv H cd s memP md st0.calls 8 2 (by decide) _ I prefixes_far
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 8 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 9 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 10 (by decide) _ I S
+  obtain ⟨I, S⟩ := copyInv H cd s memP md st0.calls 11 3 (by decide) _ I prefixes_far
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 11 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 12 (by decide) _ I S
+  obtain ⟨I, S⟩ := treeInv H cd s hHL memP md st0.calls 13 (by decide) _ I S
+  exact tkStep H cd s memP md st0.calls idxTree idxLeaf pk _ I
+
 end Layout

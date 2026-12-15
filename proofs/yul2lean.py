@@ -621,22 +621,28 @@ def generate():
                 out.append(f"def {name}Block{k} {ps} : List Layout.Op :=")
                 out.append("  [" + ",\n   ".join(bops) + "]")
                 out.append("")
-            parts, cur, k = [], [], 0
-            for it in items:
-                if isinstance(it, tuple):
+            # the operations between blocks, each run of them a definition too
+            segs, parts, cur, k = [], [], [], 0
+            for it in items + [None]:
+                if it is None or isinstance(it, tuple):
                     if cur:
-                        parts.append("[" + ",\n    ".join(cur) + "]")
+                        segs.append(cur)
+                        parts.append(f"{name}Seg{len(segs) - 1} {args}")
                         cur = []
-                    parts.append(f"{name}Block{k} {args}")
-                    k += 1
+                    if it is not None:
+                        parts.append(f"{name}Block{k} {args}")
+                        k += 1
                 else:
                     cur.append(it)
-            if cur:
-                parts.append("[" + ",\n    ".join(cur) + "]")
+            for j, seg in enumerate(segs):
+                out.append(f"/-- {op.group('scope')}: the operations between blocks, run {j} ({len(seg)}). -/")
+                out.append(f"def {name}Seg{j} {ps} : List Layout.Op :=")
+                out += ot.lets
+                out.append("  [" + ",\n   ".join(seg) + "]")
+                out.append("")
             nops = sum(len(b[2]) for b in blks) + sum(1 for it in items if not isinstance(it, tuple))
             out.append(f"/-- {op.group('scope')}: lines {top[i1][1]}..{top[i2][1]}, as memory operations ({nops}), its blocks apart. -/")
             out.append(f"def {name} {ps} : List Layout.Op :=")
-            out += ot.lets
             out.append("  " + " ++\n  ".join(parts))
             out.append("")
             continue

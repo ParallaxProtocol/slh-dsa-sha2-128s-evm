@@ -968,56 +968,84 @@ def forsOpsBlock13 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
    .hash 0x1b6 118 (.addH 0x292) 16,
    .hash 0x23c 118 (.lit 0x1a6) 32]
 
-/-- slhVerify: lines 217..1057, as memory operations (761), its blocks apart. -/
-def forsOps (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+/-- slhVerify: the operations between blocks, run 0 (28). -/
+def forsOpsSeg0 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
   let seedWord := ((pk >>> 128) <<< 128)
   let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
   [.store 0x0 seedWord,
-    .store 0x80 seedWord,
-    .store 0x36 fb,
-    .store 0x348 seedWord,
-    .store 0x37e (fb ||| (0x100000000 : BitVec 256)),
-    .store 0x3ce seedWord,
-    .store 0x404 (fb ||| (0x200000000 : BitVec 256)),
-    .store 0x454 seedWord,
-    .store 0x48a (fb ||| (0x300000000 : BitVec 256)),
-    .store 0x4da seedWord,
-    .store 0x510 (fb ||| (0x400000000 : BitVec 256)),
-    .store 0x560 seedWord,
-    .store 0x596 (fb ||| (0x500000000 : BitVec 256)),
-    .store 0x5e6 seedWord,
-    .store 0x61c (fb ||| (0x600000000 : BitVec 256)),
-    .store 0x66c seedWord,
-    .store 0x6a2 (fb ||| (0x700000000 : BitVec 256)),
-    .store 0x6f2 seedWord,
-    .store 0x728 (fb ||| (0x800000000 : BitVec 256)),
-    .store 0x778 seedWord,
-    .store 0x7ae (fb ||| (0x900000000 : BitVec 256)),
-    .store 0x2c2 seedWord,
-    .store 0x2f8 (fb ||| (0xa00000000 : BitVec 256)),
-    .store 0x1b6 seedWord,
-    .store 0x1ec (fb ||| (0xb00000000 : BitVec 256)),
-    .store 0x23c seedWord,
-    .store 0x272 (fb ||| (0xc00000000 : BitVec 256)),
-    .cdcopy 0x7fe 16 832] ++
+   .store 0x80 seedWord,
+   .store 0x36 fb,
+   .store 0x348 seedWord,
+   .store 0x37e (fb ||| (0x100000000 : BitVec 256)),
+   .store 0x3ce seedWord,
+   .store 0x404 (fb ||| (0x200000000 : BitVec 256)),
+   .store 0x454 seedWord,
+   .store 0x48a (fb ||| (0x300000000 : BitVec 256)),
+   .store 0x4da seedWord,
+   .store 0x510 (fb ||| (0x400000000 : BitVec 256)),
+   .store 0x560 seedWord,
+   .store 0x596 (fb ||| (0x500000000 : BitVec 256)),
+   .store 0x5e6 seedWord,
+   .store 0x61c (fb ||| (0x600000000 : BitVec 256)),
+   .store 0x66c seedWord,
+   .store 0x6a2 (fb ||| (0x700000000 : BitVec 256)),
+   .store 0x6f2 seedWord,
+   .store 0x728 (fb ||| (0x800000000 : BitVec 256)),
+   .store 0x778 seedWord,
+   .store 0x7ae (fb ||| (0x900000000 : BitVec 256)),
+   .store 0x2c2 seedWord,
+   .store 0x2f8 (fb ||| (0xa00000000 : BitVec 256)),
+   .store 0x1b6 seedWord,
+   .store 0x1ec (fb ||| (0xb00000000 : BitVec 256)),
+   .store 0x23c seedWord,
+   .store 0x272 (fb ||| (0xc00000000 : BitVec 256)),
+   .cdcopy 0x7fe 16 832]
+
+/-- slhVerify: the operations between blocks, run 1 (1). -/
+def forsOpsSeg1 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+  let seedWord := ((pk >>> 128) <<< 128)
+  let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
+  [.cdcopy 0x7fe 848 832]
+
+/-- slhVerify: the operations between blocks, run 2 (1). -/
+def forsOpsSeg2 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+  let seedWord := ((pk >>> 128) <<< 128)
+  let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
+  [.cdcopy 0x7fe 1680 624]
+
+/-- slhVerify: the operations between blocks, run 3 (1). -/
+def forsOpsSeg3 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+  let seedWord := ((pk >>> 128) <<< 128)
+  let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
+  [.cdcopy 0x7fe 2304 624]
+
+/-- slhVerify: the operations between blocks, run 4 (2). -/
+def forsOpsSeg4 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+  let seedWord := ((pk >>> 128) <<< 128)
+  let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
+  [.store 0xb6 (((idxTree <<< 104) ||| ((4 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64)),
+   .hash 0x80 310 (.lit 0x56) 32]
+
+/-- slhVerify: lines 217..1057, as memory operations (761), its blocks apart. -/
+def forsOps (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
+  forsOpsSeg0 pk md idxTree idxLeaf ++
   forsOpsBlock0 pk md idxTree idxLeaf ++
   forsOpsBlock1 pk md idxTree idxLeaf ++
   forsOpsBlock2 pk md idxTree idxLeaf ++
   forsOpsBlock3 pk md idxTree idxLeaf ++
-  [.cdcopy 0x7fe 848 832] ++
+  forsOpsSeg1 pk md idxTree idxLeaf ++
   forsOpsBlock4 pk md idxTree idxLeaf ++
   forsOpsBlock5 pk md idxTree idxLeaf ++
   forsOpsBlock6 pk md idxTree idxLeaf ++
   forsOpsBlock7 pk md idxTree idxLeaf ++
-  [.cdcopy 0x7fe 1680 624] ++
+  forsOpsSeg2 pk md idxTree idxLeaf ++
   forsOpsBlock8 pk md idxTree idxLeaf ++
   forsOpsBlock9 pk md idxTree idxLeaf ++
   forsOpsBlock10 pk md idxTree idxLeaf ++
-  [.cdcopy 0x7fe 2304 624] ++
+  forsOpsSeg3 pk md idxTree idxLeaf ++
   forsOpsBlock11 pk md idxTree idxLeaf ++
   forsOpsBlock12 pk md idxTree idxLeaf ++
   forsOpsBlock13 pk md idxTree idxLeaf ++
-  [.store 0xb6 (((idxTree <<< 104) ||| ((4 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64)),
-    .hash 0x80 310 (.lit 0x56) 32]
+  forsOpsSeg4 pk md idxTree idxLeaf
 
 end Model
