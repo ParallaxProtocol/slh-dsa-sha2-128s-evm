@@ -29,12 +29,17 @@ or `make proofs` from the repository root. CI runs all three.
 | `VerifierProofs/Digest.lean`  | `md`, `idxTree` and `idxLeaf` are Algorithm 20's byte fields and reductions; the 14 FORS indices are `base_2b(md, 12, 14)`.                                                                                                                                                                                                                                     |
 | `VerifierProofs/Trees.lean`   | The 14 FORS multipliers are each tree's leaf index (from those indices) times the constant, and the authentication paths' the leaf times theirs; at every level and for every leaf they give FIPS 205's tree index and the bit that sets the node order; each level's writes (index, authentication node, the hash below) leave exactly that index and order in the buffer H hashes. |
 | `VerifierProofs/Adrs.lean`    | Every compressed address the verifier writes (FORS_TREE in each height's buffer, FORS_ROOTS, WOTS_HASH with its chain and hash-address bytes, WOTS_PK, TREE over the FORS buffers) is FIPS 205's `ADRSc` of the address the standard sets there, with `PK.seed`'s padding left zero, in the chains' buffer too, which overlaps the leaf buffer; stepping a tree index up is a shift right. |
+| `VerifierProofs/Mem.lean`, `Ops.lean` | No theorems but frame lemmas: byte memory, and the memory operations `yul2lean.py` translates straight-line code into (the FORS section, `Model.forsOps`), run with SHA-256 any function. |
+| `VerifierProofs/Layout.lean`  | Where the FORS section's writes land, for any memory and any hash function: one level of a walk reads its buffer as it was and prepares the next with its prefix, the index and the node and auth node in FIPS 205's order (`level`); a walk of levels, by induction (`walk`); a whole tree hashes the leaf, then each level's input, and leaves its root in its T slot (`tree`); each of the 14 generated tree blocks is that tree with its own multiplier, signature part and slot, whose addresses satisfy its conditions. |
 | `VerifierProofs/Memory.lean`  | `H_msg`'s two inputs are laid out as FIPS 205 defines them; the root comparison is 1 exactly when all 128 bits of `PK.root` match; `bytesArg` refuses or returns an argument wholly within the calldata; `verify`'s decoding goes on only for keys of 32 to 287 bytes and 7,856-byte signatures within the calldata, the sums not wrapping.                       |
 
 ## What they don't cover
 
-- **The memory layout.** Where each value is written is still restated by
-  hand: the theorems about buffers take windows of bytes at fixed
+- **The memory layout, beyond one FORS tree.** `Layout.lean` proves each
+  tree's layout on the generated code; composing the 14 trees with the
+  prefills and the signature's copy, `T_k`, and the same for `H_msg` and
+  the hypertree layers, is in progress. Elsewhere, where each value is
+  written is still restated by hand: the theorems about buffers take windows of bytes at fixed
   addresses (`mstore(B + 0x52, X)` and the like), and `check-sync.sh` fails
   unless each line they restate (`modelled-lines.txt`) is still in the
   source verbatim. That each level's writes land in the buffer the next

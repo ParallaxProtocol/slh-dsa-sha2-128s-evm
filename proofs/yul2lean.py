@@ -522,7 +522,9 @@ class OpsTranslator:
         for s in run:
             line = s[1]
             if s[0] == "block":
-                self.stmts(s[2], out)
+                # a nested block: its operations apart, so the section is
+                # the concatenation of its parts in source order
+                out.append(("block", line, self.stmts(s[2], [])))
             elif s[0] == "let" and s[2] == ["X"] or s[0] == "assign" and s[2] == ["X"] and not (s[3][0] == "call" and s[3][1] == "shr"):
                 out.append(f".setX {self.value(s[3], line)}")
             elif s[0] in ("let", "assign") and s[2] == ["X"]:
@@ -605,12 +607,37 @@ def generate():
                 return hits[0]
             i1, i2 = find(op.group("k1"), op.group("v1")), find(op.group("k2"), op.group("v2"))
             ot = OpsTranslator(known, params)
-            ops = ot.stmts(top[i1:i2 + 1], [])
+            items = ot.stmts(top[i1:i2 + 1], [])
             vals = [p for p in params if p != "s"]
-            out.append(f"/-- {op.group('scope')}: lines {top[i1][1]}..{top[i2][1]}, as memory operations ({len(ops)}). -/")
-            out.append(f"def {name} {lean_params(vals, ot.t.uses)} : List Layout.Op :=")
+            ps = lean_params(vals, ot.t.uses)
+            args = " ".join(vals)
+            # each nested block its own definition, numbered in source order;
+            # a block may not use the section's own lets (only parameters)
+            blks = [it for it in items if isinstance(it, tuple)]
+            for k, (_, bl, bops) in enumerate(blks):
+                if any(isinstance(x, tuple) for x in bops):
+                    raise YulError(f"line {bl}: a block within a block in a memory section")
+                out.append(f"/-- {op.group('scope')}: the block at line {bl}, as memory operations ({len(bops)}). -/")
+                out.append(f"def {name}Block{k} {ps} : List Layout.Op :=")
+                out.append("  [" + ",\n   ".join(bops) + "]")
+                out.append("")
+            parts, cur, k = [], [], 0
+            for it in items:
+                if isinstance(it, tuple):
+                    if cur:
+                        parts.append("[" + ",\n    ".join(cur) + "]")
+                        cur = []
+                    parts.append(f"{name}Block{k} {args}")
+                    k += 1
+                else:
+                    cur.append(it)
+            if cur:
+                parts.append("[" + ",\n    ".join(cur) + "]")
+            nops = sum(len(b[2]) for b in blks) + sum(1 for it in items if not isinstance(it, tuple))
+            out.append(f"/-- {op.group('scope')}: lines {top[i1][1]}..{top[i2][1]}, as memory operations ({nops}), its blocks apart. -/")
+            out.append(f"def {name} {ps} : List Layout.Op :=")
             out += ot.lets
-            out.append("  [" + ",\n   ".join(ops) + "]")
+            out.append("  " + " ++\n  ".join(parts))
             out.append("")
             continue
         sp = SPAN.match(line)
