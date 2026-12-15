@@ -74,9 +74,12 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   [circl](https://github.com/cloudflare/circl) (through `tools/pqsign` and
   `vm.ffi`, over random keys, digests and randomizers), from OpenSSL
   (`testdata/openssl-sha2-128s.json`, made by `testdata/gen_openssl.py`), and
-  differential fuzzing against Everleaf's
-  [pq-verifiers](https://github.com/Everleafapp/pq-verifiers) (MIT), vendored
-  unmodified in `test/vendor/everleaf` (commit in `COMMIT`).
+  differential fuzzing against Everleaf's pq-verifiers (MIT), vendored
+  unmodified in `test/vendor/everleaf` (commit in `COMMIT`). Everleaf is now
+  Qloak, and the library is at
+  [Qloak-ai/pq-verifiers](https://github.com/Qloak-ai/pq-verifiers). Its
+  history was rewritten, so the commit in `COMMIT` is no longer published,
+  but `SlhDsaSha2.sol` there (d93cab9) is byte-identical to the vendored copy.
 - **Every byte and bit**: a change to any one of the signature's 7,856 bytes,
   or a flip of any bit of the key or the digest, is refused, checked
   exhaustively, not sampled. A test copy (below) shows the comparison with
