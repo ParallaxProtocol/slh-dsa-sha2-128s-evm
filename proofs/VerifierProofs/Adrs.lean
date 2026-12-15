@@ -93,24 +93,15 @@ theorem w_padding (pk : BitVec 256) (tree : BitVec 54) (leaf : BitVec 9) :
 Buffer H_k (and A, for a FORS leaf, as height 0) gets its ADRSc for FORS
 once, `mstore(B + 0x36, or(fb, shl(32, k)))`: layer 0, FORS_TREE, key pair
 idx_leaf, height k, tree index 0. Each level then writes `mstore(B + 0x52,
-X)`, whose top 4 bytes are the tree index (Trees.lean). An authentication
+X)`, whose top 4 bytes are the tree index (Trees.lean). That the FORS walk
+reads exactly FIPS 205's ADRSc there is FipsLayout.fors_fips, on the
+generated code; what follows is the authentication paths'. An authentication
 path reuses H_1..H_9: each layer writes `tw := or(shr(64, lb), 0x200000000)`
 as the 32 bytes ending at the height field (`mstore(B + 0x2e, tw)`), which
 sets layer, tree, type TREE and key pair 0 and leaves the height in place.
 The window is B + 0x2e..B + 0x72: 8 bytes before the padding's last 10, the
 padding's last 10 at 8..18, ADRSc at 18..40, and the rest of X's write.
 -/
-
-theorem fors_buffer_adrsc (mem : BitVec 544) (tree : BitVec 54) (leaf : BitVec 9) (height : BitVec 4)
-    (X : BitVec 256) :
-    let fb := Model.fb (tree.setWidth 256) (leaf.setWidth 256)
-    let m := write 68 (write 68 mem 8 32 (fb ||| (height.setWidth 256 <<< 32))) 36 32 X
-    read 68 m 8 10 = 0 ∧
-      (read 68 m 18 22).setWidth 256 = adrsc (adrs 0 (tree.setWidth 256) FORS_TREE (leaf.setWidth 256)
-        (height.setWidth 256) (X >>> 224)) := by
-  simp only [Model.fb, read, write, Nat.reduceMul, Nat.reduceSub]
-  unfold_adrs
-  bv_decide
 
 theorem auth_buffer_adrsc (mem : BitVec 544) (layer : BitVec 3) (tree ftree : BitVec 54)
     (fleaf : BitVec 9) (height : BitVec 4) (X : BitVec 256) :

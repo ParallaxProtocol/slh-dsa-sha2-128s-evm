@@ -109,14 +109,4 @@ theorem level_buffer (mem : BitVec 416) (X auth : BitVec 256) (below : BitVec 12
   cases right <;> simp only [read, write, Bool.false_eq_true, ↓reduceIte, Nat.reduceMul,
     Nat.reduceSub, Nat.reduceAdd] <;> bv_decide
 
-/-- A FORS leaf: `mstore(0x52, X)` then `mstore(0x56, sk)` into A, which F
-hashes through 0x66: the index field is X's top 4 bytes, the payload the
-secret value, the first 16 bytes of the 32 loaded. -/
--- (A window holds every write whole: `write` doesn't clip.)
-theorem leaf_buffer (mem : BitVec 416) (X sk : BitVec 256) :
-    let m := write 52 (write 52 mem 0 32 X) 4 32 sk
-    read 52 m 0 4 = X.extractLsb' 224 32 ∧ read 52 m 4 16 = sk.extractLsb' 128 128 := by
-  simp only [read, write, Nat.reduceMul, Nat.reduceSub]
-  bv_decide
-
 end Verifier

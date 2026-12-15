@@ -1,5 +1,3 @@
-mstore(0x52, X)
-mstore(0x56, mload(0x7fe))
 mstore(1, seedWord)
 mstore(0x7fe, calldataload(s))
 mstore(0x80e, pk)
