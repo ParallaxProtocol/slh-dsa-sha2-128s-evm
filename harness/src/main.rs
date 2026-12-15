@@ -22,6 +22,7 @@
 mod code;
 mod evm;
 mod fips205;
+mod gas;
 mod grind;
 mod mutate;
 mod refs;
@@ -64,6 +65,7 @@ struct Opts {
     grind_valid: Option<PathBuf>,
     grind_zero_tail: Option<PathBuf>,
     mutation_score: u64,
+    gas_sweep: bool,
 }
 
 fn opts() -> Opts {
@@ -84,12 +86,17 @@ fn opts() -> Opts {
         grind_valid: None,
         grind_zero_tail: None,
         mutation_score: 0,
+        gas_sweep: false,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--require-coverage" {
-            o.require_coverage = true;
+        if args[i] == "--require-coverage" || args[i] == "--gas-sweep" {
+            if args[i] == "--gas-sweep" {
+                o.gas_sweep = true;
+            } else {
+                o.require_coverage = true;
+            }
             i += 1;
             continue;
         }
@@ -143,6 +150,12 @@ struct Tally {
     everleaf_runs: u64,
     internal_runs: u64,
     cross_signed: u64,
+    gas_checked: u64,
+    /// the most gas a caller had to forward, for an accepted signature and
+    /// for any input, and the most that exceeded the gas the call used
+    need_accepted: u64,
+    need_any: u64,
+    need_over_used: u64,
 }
 
 impl Tally {
@@ -158,6 +171,10 @@ impl Tally {
             everleaf_runs: 0,
             internal_runs: 0,
             cross_signed: 0,
+            gas_checked: 0,
+            need_accepted: 0,
+            need_any: 0,
+            need_over_used: 0,
         }
     }
 
@@ -189,6 +206,10 @@ impl Tally {
         self.everleaf_runs += o.everleaf_runs;
         self.internal_runs += o.internal_runs;
         self.cross_signed += o.cross_signed;
+        self.gas_checked += o.gas_checked;
+        self.need_accepted = self.need_accepted.max(o.need_accepted);
+        self.need_any = self.need_any.max(o.need_any);
+        self.need_over_used = self.need_over_used.max(o.need_over_used);
         self
     }
 }
@@ -376,6 +397,26 @@ impl Worker {
             self.finding(format!("{} chain entries for a well-formed call, not 245", entries.len()), case, yul_s.clone(), refs.clone(), out.gas);
         }
 
+        // the gas a caller must forward: within the bound, the bound
+        // answering, and less failing closed (gas.rs); for every valid
+        // signature and every GAS_EVERY-th other well-formed input
+        if well_formed && case.sig.len() == refs::SIG_LEN && (expect_valid.is_some() || self.cases % GAS_EVERY == 0) {
+            if let Some(o) = out.output.as_ref().filter(|o| o.len() == 32) {
+                let want: [u8; 32] = o[..].try_into().unwrap();
+                let data = code::verify_call(&case.key, &case.hash, &case.sig);
+                let c = gas::check(&mut self.evm, evm::VERIFIER, &data, &want, self.bound, rng);
+                self.tally.gas_checked += 1;
+                self.tally.need_any = self.tally.need_any.max(c.need);
+                if yul == Some(true) {
+                    self.tally.need_accepted = self.tally.need_accepted.max(c.need);
+                }
+                self.tally.need_over_used = self.tally.need_over_used.max(c.need.saturating_sub(out.gas));
+                for p in c.problems {
+                    self.finding(format!("gas: {p}"), case, yul_s.clone(), refs.clone(), out.gas);
+                }
+            }
+        }
+
         // the same arguments encoded another way: laid out otherwise, the
         // same answer; out of range or not within the calldata, the invalid
         // one, never a revert
@@ -519,6 +560,10 @@ impl Worker {
     }
 }
 
+/// How often a well-formed input that isn't a valid signature gets the gas
+/// checks (about 50 calls each).
+const GAS_EVERY: u64 = 16;
+
 static EVERLEAF_EVERY: AtomicU64 = AtomicU64::new(8);
 static INTERNAL_EVERY: AtomicU64 = AtomicU64::new(4);
 
@@ -541,6 +586,32 @@ fn fixed_checks(w: &mut Worker) -> u64 {
     dispatch_checks(w);
     w.evm.tracer().entries.clear();
     bound
+}
+
+/// The forced worst case's gas to forward, at every context length, the
+/// lengths split over all cores.
+fn worst_case_checks(w: &mut Worker, sh: &Shared, bound: u64, seed: u64) -> Vec<u64> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(256);
+    let parts: Vec<(Vec<u64>, Vec<String>)> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..threads)
+            .map(|t| {
+                let lens = 256 * t / threads..256 * (t + 1) / threads;
+                s.spawn(move || {
+                    let mut e = evm::Evm::new(&sh.code, &sh.everleaf);
+                    let mut rng = ChaCha12Rng::seed_from_u64(seed ^ 0x3057 ^ t as u64);
+                    gas::worst_case(&mut e, bound, &mut rng, lens)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let needs: Vec<u64> = parts.iter().flat_map(|p| p.0.clone()).collect();
+    let problems: Vec<String> = parts.into_iter().flat_map(|p| p.1).collect();
+    for p in problems {
+        let case = Case { family: "worst_case_gas", key: vec![], hash: [0; 32], sig: vec![] };
+        w.finding(p, &case, String::new(), vec![], 0);
+    }
+    needs
 }
 
 /// The paths outside verify's: a call with value and an unknown selector
@@ -660,6 +731,14 @@ struct Report {
     verify_gas_bound: u64,
     max_gas_accepted: u64,
     max_gas_any: u64,
+    gas_checked: u64,
+    /// the least gas forwarded at which the call answers right: most over
+    /// accepted signatures, over any input, and most above the gas used
+    need_accepted: u64,
+    need_any: u64,
+    need_over_used: u64,
+    /// the same for the forced worst-case copy, by context length (0..=255)
+    worst_case_need: Vec<u64>,
     cross_signed: u64,
     everleaf_runs: u64,
     verify_internal_runs: u64,
@@ -790,6 +869,66 @@ fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
     }
 }
 
+/// Every amount of gas from 0 to past the least that answers, forwarded to
+/// a few inputs: a valid signature with no context and with 255 bytes, a
+/// refused one, and the forced worst case. Any amount must fail or answer
+/// right.
+fn gas_sweep(o: &Opts, code: &Arc<Code>, everleaf: &[u8]) {
+    let mut rng = ChaCha12Rng::seed_from_u64(o.seed ^ 0x5eef);
+    let key = Key::new(std::array::from_fn(|_| rng.r#gen()));
+    let hash: [u8; 32] = rng.r#gen();
+    let long: Vec<u8> = (0..255).map(|_| rng.r#gen()).collect();
+    let mut inputs: Vec<(String, revm::primitives::Address, Vec<u8>, [u8; 32])> = Vec::new();
+    for ctx in [vec![], long.clone()] {
+        let sig = refs::rc_sign(&key, &hash, &ctx, &rng.r#gen());
+        let mut k = key.pk.to_vec();
+        k.extend_from_slice(&ctx);
+        inputs.push((format!("valid, {}-byte context", ctx.len()), evm::VERIFIER, code::verify_call(&k, &hash, &sig), answer_word(MAGIC).try_into().unwrap()));
+        if ctx.len() == 255 {
+            let mut bad = sig.clone();
+            bad[5000] ^= 1;
+            inputs.push(("refused, 255-byte context".into(), evm::VERIFIER, code::verify_call(&k, &hash, &bad), answer_word(INVALID).try_into().unwrap()));
+            inputs.push(("forced worst case, 255-byte context".into(), evm::WORST, code::verify_call(&k, &hash, &sig), answer_word(INVALID).try_into().unwrap()));
+        }
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
+    let mut bad = false;
+    for (name, target, data, want) in &inputs {
+        let mut e = evm::Evm::new(code, everleaf);
+        let need = gas::need(&mut e, *target, data, want).expect("answers with enough gas");
+        let end = need + 2000;
+        let t0 = std::time::Instant::now();
+        let parts: Vec<(Vec<u64>, u64, Vec<u64>)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..threads)
+                .map(|t| {
+                    let (a, b) = (end * t / threads, end * (t + 1) / threads);
+                    s.spawn(move || {
+                        let mut e = evm::Evm::new(code, everleaf);
+                        gas::sweep(&mut e, *target, data, want, need, a..b)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let wrong: Vec<u64> = parts.iter().flat_map(|p| p.0.clone()).collect();
+        let early: u64 = parts.iter().map(|p| p.1).sum();
+        let late: Vec<u64> = parts.iter().flat_map(|p| p.2.clone()).collect();
+        println!(
+            "{name}: every amount 0..{end} forwarded ({:.0} s): least that answers {need}; wrong answers {}, right below it {early}, failures at or above it {}",
+            t0.elapsed().as_secs_f64(),
+            wrong.len(),
+            late.len()
+        );
+        if !wrong.is_empty() || early > 0 || !late.is_empty() {
+            bad = true;
+            println!("  wrong at {:?}, failing at or above at {:?}", &wrong[..wrong.len().min(10)], &late[..late.len().min(10)]);
+        }
+    }
+    if bad {
+        std::process::exit(1);
+    }
+}
+
 /// The valid signatures grind.rs found for chain 33's rare digits, signed
 /// again (by all three signers, byte for byte) and run: each must be
 /// accepted and enter chain 33 with its digit in layer 0.
@@ -894,6 +1033,11 @@ fn main() {
     INTERNAL_EVERY.store(o.internal_every, Ordering::Relaxed);
     let code = Arc::new(Code::load(&o.root));
     let everleaf = code::everleaf(&o.root);
+    evm::WORST_CODE.set(evm::Evm::runtime_of(&code::worst_creation(&o.root))).unwrap();
+    if o.gas_sweep {
+        gas_sweep(&o, &code, &everleaf);
+        return;
+    }
     if o.mutation_score > 0 {
         mutation_score(&o, &code, everleaf);
         return;
@@ -916,6 +1060,11 @@ fn main() {
     sh.bound = bound;
     first.bound = bound;
     let mut rng = ChaCha12Rng::seed_from_u64(o.seed ^ 0x5157_a11e);
+    let worst_needs = worst_case_checks(&mut first, &sh, bound, o.seed);
+    eprintln!(
+        "worst case, gas to forward: {} with no context, {} with 255 bytes (VERIFY_GAS_BOUND {bound})",
+        worst_needs[0], worst_needs[255]
+    );
     for _ in 0..4 {
         let k = Key::new(std::array::from_fn(|_| rng.r#gen()));
         let ctx = context(&mut rng);
@@ -970,6 +1119,11 @@ fn main() {
         verify_gas_bound: bound,
         max_gas_accepted: tally.max_gas_valid,
         max_gas_any: tally.max_gas_any,
+        gas_checked: tally.gas_checked,
+        need_accepted: tally.need_accepted,
+        need_any: tally.need_any,
+        need_over_used: tally.need_over_used,
+        worst_case_need: worst_needs.clone(),
         cross_signed: tally.cross_signed,
         everleaf_runs: tally.everleaf_runs,
         verify_internal_runs: tally.internal_runs,
@@ -991,8 +1145,18 @@ fn main() {
     println!();
     println!("cases: {n_cases} in {secs:.0} s ({:.0}/s)", n_cases as f64 / secs);
     println!(
-        "gas: most for an accepted signature {}, for any input {}, VERIFY_GAS_BOUND {bound}",
+        "gas used: most for an accepted signature {}, for any input {}, VERIFY_GAS_BOUND {bound}",
         tally.max_gas_valid, tally.max_gas_any
+    );
+    let wmax = worst_needs.iter().max().copied().unwrap_or(0);
+    println!(
+        "gas to forward: most for an accepted signature {}, for any input {} ({} checked, at most {} above the gas used); forced worst case {} at most, over all context lengths ({:.2}% under the bound)",
+        tally.need_accepted,
+        tally.need_any,
+        tally.gas_checked,
+        tally.need_over_used,
+        wmax,
+        100.0 * (bound as f64 - wmax as f64) / bound as f64
     );
     println!(
         "signers cross-checked byte for byte: {}; Everleaf runs: {}; verifyInternal runs: {}",

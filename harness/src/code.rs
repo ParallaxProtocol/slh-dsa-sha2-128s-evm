@@ -132,6 +132,14 @@ pub fn everleaf(root: &Path) -> Vec<u8> {
     deployed(&path)
 }
 
+/// The forced worst-case copy's creation code (script/gen-test-copies.sh).
+pub fn worst_creation(root: &Path) -> Vec<u8> {
+    let path = root.join("test/utils/VerifierCopies.json");
+    let j = artifact(&path);
+    let s = j["worstCase"].as_str().expect("worstCase");
+    hex::decode(s.trim_start_matches("0x")).unwrap()
+}
+
 fn pinned_hash(test: &Path) -> String {
     let s = std::fs::read_to_string(test).unwrap();
     let i = s.find("keccak256(address(slh).code),").expect("test_BuildPinned's hash");

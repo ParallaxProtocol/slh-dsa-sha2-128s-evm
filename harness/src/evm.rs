@@ -19,6 +19,35 @@ use revm::{
 use crate::code::Code;
 
 pub const VERIFIER: Address = address!("0x00000000000000000000000000000000000057a1");
+/// The forced worst-case copy (test/utils/VerifierCopies.json), when loaded.
+pub const WORST: Address = address!("0x0000000000000000000000000000000000000bad");
+/// A contract that forwards an exact amount of gas: its calldata is the gas
+/// (a word), the target (a word), then the call's own calldata; it returns
+/// the call's 32-byte output (meaningful only on success with 32 bytes),
+/// success, and RETURNDATASIZE, as three words.
+pub const GAS_CALLER: Address = address!("0x000000000000000000000000000000000000ca11");
+const GAS_CALLER_CODE: &[u8] = &[
+    0x60, 0x40, 0x36, 0x03, // len = calldatasize - 64
+    0x80, 0x60, 0x40, 0x60, 0x00, 0x37, // calldatacopy(0, 64, len)
+    0x60, 0x20, 0x60, 0x00, 0x82, 0x60, 0x00, // retSize 32, retOff 0, argsSize len, argsOff 0
+    0x60, 0x20, 0x35, // target
+    0x60, 0x00, 0x35, // gas
+    0xfa, // staticcall
+    0x60, 0x20, 0x52, // mstore(0x20, success)
+    0x3d, 0x60, 0x40, 0x52, // mstore(0x40, returndatasize)
+    0x60, 0x60, 0x60, 0x00, 0xf3, // return(0, 96)
+];
+
+/// The worst-case copy's deployed code, set once before any Evm is made.
+pub static WORST_CODE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+/// What a call through GAS_CALLER saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Through {
+    pub success: bool,
+    pub returned: u64,
+    pub word: [u8; 32],
+}
 pub const EVERLEAF: Address = address!("0x0000000000000000000000000000000000e7e1ea");
 const CALLER: Address = address!("0x0000000000000000000000000000000000ca11e2");
 const TX_GAS: u64 = 30_000_000;
@@ -132,7 +161,8 @@ impl Evm {
         let mut db = CacheDB::<EmptyDB>::default();
         // a balance, for the calls with value (which must revert)
         db.insert_account_info(CALLER, AccountInfo { balance: U256::from(10u64).pow(U256::from(30u64)), ..Default::default() });
-        for (addr, code) in [(VERIFIER, &verifier.bytes[..]), (EVERLEAF, everleaf)] {
+        let worst = WORST_CODE.get().map(|v| &v[..]).unwrap_or(&[]);
+        for (addr, code) in [(VERIFIER, &verifier.bytes[..]), (EVERLEAF, everleaf), (GAS_CALLER, GAS_CALLER_CODE), (WORST, worst)] {
             let code = Bytecode::new_raw(Bytes::copy_from_slice(code));
             db.insert_account_info(addr, AccountInfo { code_hash: code.hash_slow(), code: Some(code), ..Default::default() });
         }
@@ -180,6 +210,51 @@ impl Evm {
             _ => None,
         };
         Outcome { output, gas: self.evm.inspector.frame_gas }
+    }
+
+    /// Calls `target` through GAS_CALLER with exactly `gas` forwarded,
+    /// untraced. (The transaction's limit leaves 63/64 of it well above any
+    /// `gas` here, so the callee gets all of it.)
+    pub fn call_with_gas(&mut self, target: Address, gas: u64, data: &[u8]) -> Through {
+        let mut c = vec![0u8; 64];
+        c[24..32].copy_from_slice(&gas.to_be_bytes());
+        c[44..64].copy_from_slice(target.as_slice());
+        c.extend_from_slice(data);
+        let res = self.evm.transact(Self::tx(GAS_CALLER, c)).expect("revm").result;
+        let out = match res {
+            ExecutionResult::Success { output, .. } => output.into_data().to_vec(),
+            r => panic!("the gas caller failed: {r:?}"),
+        };
+        assert_eq!(out.len(), 96);
+        Through {
+            success: out[63] == 1,
+            returned: u64::from_be_bytes(out[88..96].try_into().unwrap()),
+            word: out[..32].try_into().unwrap(),
+        }
+    }
+
+    /// The deployed code a creation code returns, run on a fresh EVM.
+    pub fn runtime_of(creation: &[u8]) -> Vec<u8> {
+        let mut evm = Context::mainnet()
+            .with_db(CacheDB::<EmptyDB>::default())
+            .modify_cfg_chained(|c| {
+                c.spec = SpecId::BERLIN;
+                c.chain_id = 2110;
+            })
+            .build_mainnet();
+        let tx = TxEnv::builder()
+            .caller(CALLER)
+            .kind(TxKind::Create)
+            .data(Bytes::copy_from_slice(creation))
+            .gas_limit(TX_GAS)
+            .gas_price(0)
+            .chain_id(Some(2110))
+            .build()
+            .expect("tx");
+        match evm.transact(tx).expect("revm").result {
+            ExecutionResult::Success { output, .. } => output.into_data().to_vec(),
+            r => panic!("creation failed: {r:?}"),
+        }
     }
 
     /// Calls Everleaf's reference, untraced.

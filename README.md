@@ -117,6 +117,14 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   made by `--grind-valid`) and are signed again every run, with a valid
   signature ending in a zero byte: cut from the calldata, that byte reads
   back as the same 0, so only the bounds check refuses it.
+  Gas is checked where a caller meets it, through a contract that forwards
+  an exact amount: for every valid signature and some other inputs, the
+  least amount that answers, that `VERIFY_GAS_BOUND` answers, and that less
+  fails rather than answers wrong (the verifier forwards `gas()` to SHA-256,
+  so a short call could otherwise lose a hash and go on); and for the
+  forced worst-case copy, the least amount at every context length, 0 to
+  255, which the bound must cover. `--gas-sweep` forwards every amount from
+  0 up to past that least one, for a few inputs.
   `--mutation-score N` checks the harness itself: N copies of the verifier,
   each one byte changed (a constant, or an opcode swapped for a kin), must
   each draw a finding from a short pass that the unchanged code passes
