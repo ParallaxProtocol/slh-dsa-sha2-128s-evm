@@ -1,0 +1,126 @@
+# SLH-DSA-SHA2-128s verifier for the EVM
+
+A stateless verifier for SLH-DSA-SHA2-128s signatures (FIPS 205, the
+standardized SPHINCS+), written in Yul and tuned for gas. It implements
+ERC-7913 `verify` for pure SLH-DSA (FIPS 205 Algorithm 24) over a 32-byte
+digest. The signing context is part of the key, so one deployment serves
+every application, each under its own context.
+
+**Status: not audited.** The tests and proofs below are extensive, but no
+external audit has reviewed this code yet. Use it at your own risk.
+
+| What                                                         | Gas / size   |
+| ------------------------------------------------------------ | ------------ |
+| `verify`, average of 32 random signatures (cold)             | ≈ 529k       |
+| `verify`, forced worst case, verifier only, 255-byte context | 920,246      |
+| `verify`, forced worst case, through a Solidity call (cold)  | 946,216      |
+| `VERIFY_GAS_BOUND`, for any context of 0 to 255 bytes        | 950,000      |
+| runtime code                                                 | 17,970 bytes |
+
+Measured with solc 0.8.30 for Berlin, Foundry 1.2.3. For comparison,
+Everleaf's Solidity library, the reference the tests check this one
+against, averaged about 935k on the same 32 signatures under the same
+build settings.
+
+## Interface
+
+```solidity
+interface ISlhDsaSha2_128sVerifier {
+    // 0x024ad318 when `signature` (7,856 bytes) is valid for `hash` under
+    // `key` (PK.seed || PK.root || ctx: 32 bytes, then a context of 0 to 255),
+    // else 0xffffffff. Never reverts on its input, including calldata that
+    // isn't strictly ABI-encoded.
+    function verify(bytes calldata key, bytes32 hash, bytes calldata signature) external view returns (bytes4);
+    function validKey(bytes calldata key) external pure returns (bool); // 32 to 287 bytes
+    function VERIFY_GAS_BOUND() external pure returns (uint256); // most gas verify can cost
+    // slh_verify_internal (Algorithm 20) over any M', for NIST's vectors.
+    // Not domain-separated and not bounded by VERIFY_GAS_BOUND: never use it
+    // to authorise anything.
+    function verifyInternal(bytes32 pk, bytes calldata mPrime, bytes calldata signature) external view returns (bool);
+}
+```
+
+`verify` checks the signature over M' = `0x00 || len(ctx) || ctx || hash`,
+`ctx` being the key's bytes past the first 32. The verifier has no storage,
+no owner and no constructor arguments, and calls nothing but the SHA-256
+precompile. Its gas depends only on the WOTS+ chain lengths and the key's
+length, never on an early exit, so `VERIFY_GAS_BOUND`, measured with the
+longest key, is a true upper bound that a contract can forward as a fixed
+gas limit. The code uses no opcode newer than Berlin, so it runs on any EVM
+chain from Berlin on.
+
+## Contexts
+
+The context separates applications: a signature made under one context is
+refused under a key carrying any other, so the same SLH-DSA key can sign for
+two applications without one's signatures being replayed to the other.
+
+The verifier takes the context from the key and checks nothing else about
+it. Whoever stores the key chooses the context, once: a caller of `verify`
+passes only a hash. So an application must store, or accept, only keys that
+end in its own context, for example by building the key itself from the
+public key and its context, and refusing any other. Parallax Wallet's
+accounts use `"parallax/account/v1"`, a 51-byte key.
+
+`test/Contexts.t.sol` checks keys with an empty context, a 31-byte one and a
+255-byte one: each accepts signatures under its own context only, and
+`VERIFY_GAS_BOUND` holds for the longest.
+
+## How it's tested
+
+- **NIST**: every SLH-DSA-SHA2-128s ACVP vector without a pre-hash, sigVer
+  and sigGen (56), through `verifyInternal` (`testdata/acvp-sha2-128s.json.gz`).
+- **Three other implementations**: signatures from
+  [circl](https://github.com/cloudflare/circl) (through `tools/pqsign` and
+  `vm.ffi`, over random keys, digests and randomizers), from OpenSSL
+  (`testdata/openssl-sha2-128s.json`, made by `testdata/gen_openssl.py`), and
+  differential fuzzing against Everleaf's
+  [pq-verifiers](https://github.com/Everleafapp/pq-verifiers) (MIT), vendored
+  unmodified in `test/vendor/everleaf` (commit in `COMMIT`).
+- **Every byte and bit**: a change to any one of the signature's 7,856 bytes,
+  or a flip of any bit of the key or the digest, is refused, checked
+  exhaustively, not sampled. A test copy (below) shows the comparison with
+  `PK.root` covers all 128 bits.
+- **The digest's edge cases**: vectors signed with randomizers chosen so that
+  `md`, `idx_tree` and `idx_leaf` land where a wrong mask or offset fails.
+- **Strict decoding**: an argument not wholly inside the calldata is refused,
+  never read past its end.
+- **Stateless**: `script/check-opcodes.sh` refuses any opcode that reads or
+  changes state or reads the block or transaction, and a test records a
+  verification calling only the SHA-256 precompile.
+- **Raw bytecode**: the 35 WOTS+ chains are `verbatim` bytecode that jumps to
+  the step a chain's digit starts at. `script/check_chains.py` requires them
+  to be, byte for byte, an opcode-level template it prints with `--show`.
+- **Gas**: `VERIFY_GAS_BOUND` is measured on a copy with every chain forced
+  to its full length, and must sit within 2% above it.
+- **Lean 4 proofs** (`proofs/`): the verifier's word arithmetic (the WOTS+
+  checksum and the chains' entry offsets, the digest's fields, the FORS and
+  authentication-path indices, every compressed address, `H_msg`'s inputs,
+  the root comparison, and the decoding's bounds) computes what FIPS 205
+  defines, for every input, proved with `bv_decide`. See
+  [proofs/README.md](proofs/README.md) for what they don't cover.
+
+`script/gen-test-copies.sh` builds the test copies of the verifier
+(`test/utils/VerifierCopies.json`): the forced worst case, the root-comparison
+copy. CI regenerates them and fails if they
+changed.
+
+## Build and test
+
+Needs Foundry 1.2.3, Go 1.27 (for the test signer), Python 3 and jq. The
+proofs need [elan](https://github.com/leanprover/elan).
+
+```sh
+git clone --recursive <this repository>
+make test      # builds tools/bin/pqsign, runs forge test
+make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
+make proofs    # Lean proofs, and a check that the Yul lines they model are in the source
+```
+
+Forge builds one Yul file per project and can't `new` it:
+`script/VerifierCode.sol` deploys it from its build artifact.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The vendored Everleaf library in
+`test/vendor/everleaf` is MIT too, under its own copyright.

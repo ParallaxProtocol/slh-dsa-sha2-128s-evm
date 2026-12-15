@@ -1,0 +1,9 @@
+# Compiler files
+cache/
+out/
+
+# Test signer
+tools/bin/
+
+.env
+__pycache__/

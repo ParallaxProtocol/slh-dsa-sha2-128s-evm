@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  FOUNDRY_PROFILE: ci
+
+jobs:
+  verifier:
+    name: Verifier (Berlin)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.2.3
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: tools/pqsign/go.sum
+
+      - name: Format
+        run: forge fmt --check
+
+      - name: Tests, opcode gate, chain template, instance check, test copies
+        run: make test-ci
+
+      - name: Reproducible build
+        run: |
+          v=out/SlhDsaSha2_128sVerifier.yul/SlhDsaSha2_128sVerifier.json
+          jq -r .deployedBytecode.object "$v" > /tmp/v1
+          forge clean && forge build
+          jq -r .deployedBytecode.object "$v" > /tmp/v2
+          cmp /tmp/v1 /tmp/v2
+
+  proofs:
+    name: Lean proofs of the verifier's word arithmetic
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proofs
+    steps:
+      - uses: actions/checkout@v4
+
+      # elan installs the toolchain proofs/lean-toolchain pins
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Proofs
+        run: lake build
+
+      - name: The Yul lines they model are in the source
+        run: ./check-sync.sh
