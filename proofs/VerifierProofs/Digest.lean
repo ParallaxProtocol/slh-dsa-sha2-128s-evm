@@ -1,6 +1,7 @@
 import Std.Tactic.BVDecide
 import VerifierProofs.Fips205
 import VerifierProofs.Wots
+import VerifierProofs.Model
 
 /-!
 # The message digest's fields
@@ -21,28 +22,31 @@ open Fips205
 
 set_option maxRecDepth 100000
 
-def mdCode (dg : BitVec 256) : BitVec 256 := dg >>> 88
-def idxTreeCode (dg : BitVec 256) : BitVec 256 := (dg >>> 32) &&& 0x3fffffffffffff
-def idxLeafCode (dg : BitVec 256) : BitVec 256 := (dg >>> 16) &&& 0x1ff
+-- The verifier's own lines, generated (proofs/model.txt).
+def mdCode (dg : BitVec 256) : BitVec 256 := Model.md dg
+def idxTreeCode (dg : BitVec 256) : BitVec 256 := Model.idxTree dg
+def idxLeafCode (dg : BitVec 256) : BitVec 256 := Model.idxLeaf dg
+/-- FORS tree i's index, as it is taken out of md inside the i-th
+multiplier `Model.forsX i` (Trees.lean shows forsX is built from it). -/
 def forsIndexCode (md : BitVec 256) (i : Nat) : BitVec 256 := (md >>> (156 - 12 * i)) &&& 0xfff
 
 /-- md is toInt of digest bytes 0..20 (as base_2b reads it, the 21 bytes). -/
 theorem md_correct (dg : BitVec 256) : mdCode dg = toInt dg 0 21 := by
-  simp only [mdCode, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
+  simp only [mdCode, Model.md, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
     Nat.reduceSub, Nat.reduceMul]
   bv_decide
 
 /-- idx_tree = toInt(digest[21:28], 7) mod 2^(h − h/d) = mod 2^54. -/
 theorem idxTree_correct (dg : BitVec 256) :
     idxTreeCode dg = toInt dg 21 28 % 0x40000000000000 := by
-  simp only [idxTreeCode, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
+  simp only [idxTreeCode, Model.idxTree, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
     Nat.reduceSub, Nat.reduceMul]
   bv_decide
 
 /-- idx_leaf = toInt(digest[28:30], 2) mod 2^(h/d) = mod 2^9. -/
 theorem idxLeaf_correct (dg : BitVec 256) :
     idxLeafCode dg = toInt dg 28 30 % 0x200 := by
-  simp only [idxLeafCode, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
+  simp only [idxLeafCode, Model.idxLeaf, toInt, byte, List.range, List.range.loop, List.foldl, Nat.reduceAdd,
     Nat.reduceSub, Nat.reduceMul]
   bv_decide
 
@@ -50,7 +54,7 @@ theorem idxLeaf_correct (dg : BitVec 256) :
 for all 14 trees, md being the digest's first 21 bytes. -/
 theorem fors_indices_correct (dg : BitVec 256) :
     (List.range 14).map (forsIndexCode (mdCode dg)) = base2b (byte dg) 12 14 := by
-  simp only [forsIndexCode, mdCode, base2b, base2bGo, byte, List.range, List.range.loop,
+  simp only [forsIndexCode, mdCode, Model.md, base2b, base2bGo, byte, List.range, List.range.loop,
     List.map, ↓reduceIte, Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul, Nat.reduceLT,
     Nat.reducePow, List.cons.injEq, and_true]
   bv_decide

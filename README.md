@@ -133,7 +133,9 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   checksum and the chains' entry offsets, the digest's fields, the FORS and
   authentication-path indices, every compressed address, `H_msg`'s inputs,
   the root comparison, and the decoding's bounds) computes what FIPS 205
-  defines, for every input, proved with `bv_decide`. See
+  defines, for every input, proved with `bv_decide`. The definitions they
+  reason about are generated from the Yul (`proofs/yul2lean.py`), not
+  restated by hand; CI fails if the generated model is stale. See
   [proofs/README.md](proofs/README.md) for what they don't cover.
 
 `script/gen-test-copies.sh` builds the test copies of the verifier
@@ -152,7 +154,7 @@ needed for SLH-DSA).
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
 make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
-make proofs    # Lean proofs, and a check that the Yul lines they model are in the source
+make proofs    # the Lean model generated from the Yul, the proofs, and the hand-restated lines in the source
 make diff      # differential and coverage harness; DIFF_ARGS="--keys 2000 --seed 5" for a longer run
 ```
 

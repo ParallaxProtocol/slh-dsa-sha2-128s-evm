@@ -1,5 +1,7 @@
 import Std.Tactic.BVDecide
 import VerifierProofs.Memory
+import VerifierProofs.Digest
+import VerifierProofs.Model
 
 /-!
 # FORS trees and authentication paths
@@ -29,6 +31,24 @@ def K : BitVec 256 := 0x10000000000000000000000040000000000000001000000000000002
 
 /-- The authentication paths' multiplier: `mul(leaf, KA)`. -/
 def KA : BitVec 256 := 0x80000000000000000000000200000000000000008000000000000010
+
+/-- The 14 generated multipliers (`let X := mul(...)` in slhVerify) are
+tree i's leaf index, i shifted up 12 over the index taken from md, times K:
+the constant and the index extraction are the verifier's. -/
+theorem forsX_shape (md : BitVec 256) :
+    (List.range 14).map (fun i => Model.forsX i md) =
+      (List.range 14).map (fun i : Nat => ((BitVec.ofNat 256 i <<< 12) ||| forsIndexCode md i) * K) := by
+  simp only [List.range, List.range.loop, List.map, Model.forsX, forsIndexCode, K, List.cons.injEq,
+    and_true]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (congr 1 <;> bv_decide)
+
+/-- The authentication paths' generated multiplier is the leaf times KA. -/
+theorem authX_shape (leaf : BitVec 256) : Model.authX leaf = leaf * KA := rfl
+
+/-- A level up is `Model.xUp`, a shift right by one (the hash calls' shifts
+are by their success flag, 1), and the node order `Model.nodeOrder` is
+`and(X, 16)`. -/
+theorem xUp_shape (X : BitVec 256) : Model.xUp X = X >>> 1 ∧ Model.nodeOrder X = X &&& 16 := ⟨rfl, rfl⟩
 
 /-- FORS tree i's leaf index: `or(shl(12, i), and(shr(156 - 12 i, md), 0xfff))`
 is i · 2^12 + idx for i < 14, idx < 2^12. -/

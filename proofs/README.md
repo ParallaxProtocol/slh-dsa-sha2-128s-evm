@@ -5,29 +5,45 @@ compute what FIPS 205 defines, for every input. Each is proved by
 `bv_decide`, which reduces the statement to SAT. The tests sample inputs;
 these cover all of them.
 
+The proofs are about the verifier's own code: `yul2lean.py` parses the Yul
+and translates what `model.txt` names (whole functions, single lines, runs
+of lines) into `VerifierProofs/Model.lean`, with the EVM's semantics where
+Lean's differ (`VerifierProofs/Evm.lean`). No theorem restates a line of
+Yul about values by hand. A change to a modelled line changes the model:
+`make proofs` regenerates it, CI fails if the committed one is stale, and
+the proofs then hold of the new code or fail.
+
 ```sh
-lake build           # needs elan; the toolchain is pinned in lean-toolchain
-./check-sync.sh
+python3 -I yul2lean.py   # regenerates VerifierProofs/Model.lean (--check: fails if stale)
+lake build               # needs elan; the toolchain is pinned in lean-toolchain
+./check-sync.sh          # the lines still restated by hand are in the source
 ```
 
-or `make proofs` from the repository root. CI runs both.
+or `make proofs` from the repository root. CI runs all three.
 
-| File                          | What it proves                                                                                                                                                                                                                                                                                                                                                                             |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `VerifierProofs/Fips205.lean` | No theorems: FIPS 205's definitions (byte strings, `toInt`, `base_2b`, Algorithm 8's digits and checksum, `ADRS` and `ADRSc`), written from the standard.                                                                                                                                                                                                                                  |
-| `VerifierProofs/Wots.lean`    | The checksum (its sum taken mod 65535) is Algorithm 8's; each chain's entry offset into its raw bytecode is (16 · d + 19) mod 256 for its FIPS 205 digit d, and chain 32's jump condition is its digit; no node needs more than 510 chain steps a layer; the forced worst case `VERIFY_GAS_BOUND` is measured on is exactly that maximum.                                                  |
-| `VerifierProofs/Digest.lean`  | `md`, `idx_tree` and `idx_leaf` are Algorithm 20's byte fields and reductions; the 14 FORS indices are `base_2b(md, 12, 14)`.                                                                                                                                                                                                                                                              |
-| `VerifierProofs/Trees.lean`   | The multiplier that walks a FORS tree or an authentication path gives, at every level and for every leaf, FIPS 205's tree index and the bit that sets the node order; each level's writes (index, authentication node, the hash below) leave exactly that index and order in the buffer H hashes.                                                                                          |
+| File                          | What it proves                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VerifierProofs/Fips205.lean` | No theorems: FIPS 205's definitions (byte strings, `toInt`, `base_2b`, Algorithm 8's digits and checksum, `ADRS` and `ADRSc`), written from the standard.                                                                                                                                                                                                       |
+| `VerifierProofs/Model.lean`   | No theorems: the verifier's code, generated.                                                                                                                                                                                                                                                                                                                    |
+| `VerifierProofs/Wots.lean`    | `wotsDigits`'s checksum (its sum taken mod 65535) is Algorithm 8's, of the node at 0x56; each chain's entry offset (the 35 `verbatim` calls' arguments) is (16 · d + 19) mod 256 for its FIPS 205 digit d, and chain 32's jump condition is its digit; no node needs more than 510 chain steps a layer; the forced worst case `VERIFY_GAS_BOUND` is measured on is exactly that maximum. |
+| `VerifierProofs/Digest.lean`  | `md`, `idxTree` and `idxLeaf` are Algorithm 20's byte fields and reductions; the 14 FORS indices are `base_2b(md, 12, 14)`.                                                                                                                                                                                                                                     |
+| `VerifierProofs/Trees.lean`   | The 14 FORS multipliers are each tree's leaf index (from those indices) times the constant, and the authentication paths' the leaf times theirs; at every level and for every leaf they give FIPS 205's tree index and the bit that sets the node order; each level's writes (index, authentication node, the hash below) leave exactly that index and order in the buffer H hashes. |
 | `VerifierProofs/Adrs.lean`    | Every compressed address the verifier writes (FORS_TREE in each height's buffer, FORS_ROOTS, WOTS_HASH with its chain and hash-address bytes, WOTS_PK, TREE over the FORS buffers) is FIPS 205's `ADRSc` of the address the standard sets there, with `PK.seed`'s padding left zero, in the chains' buffer too, which overlaps the leaf buffer; stepping a tree index up is a shift right. |
-| `VerifierProofs/Memory.lean`  | `H_msg`'s two inputs are laid out as FIPS 205 defines them; the final comparison covers all 128 bits of `PK.root`; `verify`'s and `verifyInternal`'s strict decoding can't wrap around.                                                                                                                                                                                                    |
+| `VerifierProofs/Memory.lean`  | `H_msg`'s two inputs are laid out as FIPS 205 defines them; the root comparison is 1 exactly when all 128 bits of `PK.root` match; `bytesArg` refuses or returns an argument wholly within the calldata; `verify`'s decoding goes on only for keys of 32 to 287 bytes and 7,856-byte signatures within the calldata, the sums not wrapping.                       |
 
 ## What they don't cover
 
-- **The transcription.** Each proof restates Yul lines by hand.
-  `check-sync.sh` fails unless every line listed in `modelled-lines.txt` is
-  still in the source verbatim, so a change can't silently leave a proof
-  describing old code. Whether a restatement matches its line is checked by
-  review.
+- **The memory layout.** Where each value is written is still restated by
+  hand: the theorems about buffers take windows of bytes at fixed
+  addresses (`mstore(B + 0x52, X)` and the like), and `check-sync.sh` fails
+  unless each line they restate (`modelled-lines.txt`) is still in the
+  source verbatim. That each level's writes land in the buffer the next
+  hash reads (B + 0x52, B + 0x56, B + 0x66 for that level's B), and that the
+  buffers don't overlap where it matters, is checked by review and the
+  tests, not proved: the proofs take one buffer at a time.
+- **The generator.** `yul2lean.py` is trusted to translate the Yul it
+  accepts faithfully: a small parser and one rule per builtin, refusing
+  anything else. It is short enough to review whole.
 - **FIPS 205's definitions** in `Fips205.lean` are written from the standard
   and checked by review and by the tests (NIST's vectors), not proved.
 - **The raw bytecode of the chains.** It isn't Yul, so it can't be stated
@@ -35,11 +51,9 @@ or `make proofs` from the repository root. CI runs both.
   opcode-level template; the template's layout (offset 16 j + 19 is the step
   with hash address j) is what `Wots.lean`'s entry offsets are proved
   against; the tests run it on every digit.
-- **Buffer offsets.** That each level's writes land in the buffer the next
-  hash reads (B + 0x52, B + 0x56, B + 0x66 for that level's B), and that the
-  buffers don't overlap where it matters, is checked by review and the
-  tests, not proved: the proofs take one buffer at a time.
 - **The algorithm as a whole**: that the verifier calls these pieces in
-  FIPS 205's order, chains and trees included. The test suite covers that:
-  NIST's vectors, three independent signers, a reference implementation and
-  mutation tests. SHA-256 is the precompile's.
+  FIPS 205's order, chains and trees included. The test suite and the
+  differential harness (`../harness/`) cover that. SHA-256 is the
+  precompile's.
+- **The proof checker.** `bv_decide` trusts Lean's compiled LRAT checker,
+  not only its kernel.

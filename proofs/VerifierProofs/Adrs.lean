@@ -1,6 +1,7 @@
 import Std.Tactic.BVDecide
 import VerifierProofs.Fips205
 import VerifierProofs.Memory
+import VerifierProofs.Model
 
 /-!
 # Compressed addresses
@@ -21,17 +22,29 @@ set_option maxRecDepth 100000
 
 /-- Unfolds adrs/adrsc into one formula. -/
 macro "unfold_adrs" : tactic =>
-  `(tactic| simp only [adrsc, adrs, toInt, byte, WOTS_HASH, WOTS_PK, TREE, FORS_TREE, FORS_ROOTS,
+  `(tactic| simp only [Model.fb, Model.lb, Model.tw, Model.forsRootsAdrs, Model.wotsHashAdrs,
+      Model.wotsPkAdrs, Model.seedWord, Model.forsLeafAdrs, adrsc, adrs, toInt, byte, WOTS_HASH, WOTS_PK, TREE, FORS_TREE, FORS_ROOTS,
       List.range, List.range.loop, List.foldl, Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul])
 
 /-- The layer and tree part every address of a hypertree layer shares:
-`lb := or(shl(168, layer), shl(104, tree))`. -/
-def lb (layer tree : BitVec 256) : BitVec 256 := (layer <<< 168) ||| (tree <<< 104)
+`lb`, generated (Model.lb). -/
+abbrev lb (layer tree : BitVec 256) : BitVec 256 := Model.lb layer tree
+
+/-- The 12 height buffers' FORS addresses (`mstore(B + 0x36, or(fb, ...))`)
+are fb with the height k = 1..12 in bits 32 up: `Model.heightAdrs (k - 1)`. -/
+theorem heightAdrs_shape (fb : BitVec 256) :
+    (List.range 12).map (fun i => Model.heightAdrs i fb) =
+      (List.range 12).map (fun i : Nat => fb ||| (BitVec.ofNat 256 (i + 1) <<< 32)) := by
+  simp only [List.range, List.range.loop, List.map, Model.heightAdrs, List.cons.injEq, and_true]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (congr 1 <;> bv_decide)
+
+/-- A FORS leaf's buffer A gets fb itself, height 0 (`mstore(0x36, fb)`). -/
+theorem forsLeafAdrs_shape (fb : BitVec 256) : Model.forsLeafAdrs fb = fb := rfl
 
 /-- FORS_TREE (Algorithm 17): `fb := or(or(shl(104, idxTree), shl(96, 3)),
 shl(64, idxLeaf))`, then `or(fb, or(shl(32, height), index))`, layer 0. -/
 theorem fors_tree_adrsc (tree : BitVec 54) (leaf : BitVec 9) (height : BitVec 4) (index : BitVec 16) :
-    let fb := ((tree.setWidth 256) <<< 104) ||| ((3 : BitVec 256) <<< 96) ||| (leaf.setWidth 256 <<< 64)
+    let fb := Model.fb (tree.setWidth 256) (leaf.setWidth 256)
     let w := fb ||| ((height.setWidth 256 <<< 32) ||| index.setWidth 256)
     w = adrsc (adrs 0 (tree.setWidth 256) FORS_TREE (leaf.setWidth 256) (height.setWidth 256)
                 (index.setWidth 256)) ∧ w >>> 176 = 0 := by
@@ -40,7 +53,7 @@ theorem fors_tree_adrsc (tree : BitVec 54) (leaf : BitVec 9) (height : BitVec 4)
 
 /-- FORS_ROOTS (Algorithm 17, lines 18-20): type 4, key pair idx_leaf. -/
 theorem fors_roots_adrsc (tree : BitVec 54) (leaf : BitVec 9) :
-    let w := ((tree.setWidth 256) <<< 104) ||| ((4 : BitVec 256) <<< 96) ||| (leaf.setWidth 256 <<< 64)
+    let w := Model.forsRootsAdrs (tree.setWidth 256) (leaf.setWidth 256)
     w = adrsc (adrs 0 (tree.setWidth 256) FORS_ROOTS (leaf.setWidth 256) 0 0) ∧ w >>> 176 = 0 := by
   unfold_adrs
   bv_decide
@@ -52,12 +65,12 @@ chain address, and each step its hash address with `mstore8(0x56, j)`. The
 window is 0x37..0x57: W's last 10 bytes of padding, then ADRSc. -/
 theorem wots_hash_adrsc (mem : BitVec 256) (layer : BitVec 3) (tree : BitVec 54) (leaf : BitVec 9)
     (chain : BitVec 6) (j : BitVec 4) :
-    let w := lb (layer.setWidth 256) (tree.setWidth 256) ||| (leaf.setWidth 256 <<< 64)
+    let w := Model.wotsHashAdrs (lb (layer.setWidth 256) (tree.setWidth 256)) (leaf.setWidth 256)
     let m := write 32 (write 32 (write 32 mem 0 32 w) 27 1 (chain.setWidth 8)) 31 1 (j.setWidth 8)
     read 32 m 0 10 = 0 ∧
       (read 32 m 10 22).setWidth 256 = adrsc (adrs (layer.setWidth 256) (tree.setWidth 256) WOTS_HASH
         (leaf.setWidth 256) (chain.setWidth 256) (j.setWidth 256)) := by
-  simp only [lb, read, write, Nat.reduceMul, Nat.reduceSub]
+  simp only [lb, Model.lb, Model.wotsHashAdrs, read, write, Nat.reduceMul, Nat.reduceSub]
   unfold_adrs
   bv_decide
 
@@ -66,12 +79,12 @@ overlap A. Of what is written below 0x52 before the chains, A's PK.seed
 (`mstore(0, seedWord)`), A's first ADRSc (`mstore(0x36, fb)`, layer 0) and
 W's PK.seed (`mstore(1, seedWord)`), none puts anything but zeros there, on
 memory that starts zero. The window is 0x00..0x57. -/
-theorem w_padding (seed : BitVec 128) (tree : BitVec 54) (leaf : BitVec 9) :
-    let seedWord := seed.setWidth 256 <<< 128
-    let fb := ((tree.setWidth 256) <<< 104) ||| ((3 : BitVec 256) <<< 96) ||| (leaf.setWidth 256 <<< 64)
+theorem w_padding (pk : BitVec 256) (tree : BitVec 54) (leaf : BitVec 9) :
+    let seedWord := Model.seedWord pk
+    let fb := Model.forsLeafAdrs (Model.fb (tree.setWidth 256) (leaf.setWidth 256))
     let m := write 87 (write 87 (write 87 0 0 32 seedWord) 0x36 32 fb) 1 32 seedWord
-    read 87 m 1 16 = seed ∧ read 87 m 0x11 48 = 0 := by
-  simp only [read, write, Nat.reduceMul, Nat.reduceSub]
+    read 87 m 1 16 = pk.extractLsb' 128 128 ∧ read 87 m 0x11 48 = 0 := by
+  simp only [Model.fb, Model.seedWord, Model.forsLeafAdrs, read, write, Nat.reduceMul, Nat.reduceSub]
   bv_decide
 
 /-!
@@ -90,33 +103,32 @@ padding's last 10 at 8..18, ADRSc at 18..40, and the rest of X's write.
 
 theorem fors_buffer_adrsc (mem : BitVec 544) (tree : BitVec 54) (leaf : BitVec 9) (height : BitVec 4)
     (X : BitVec 256) :
-    let fb := ((tree.setWidth 256) <<< 104) ||| ((3 : BitVec 256) <<< 96) ||| (leaf.setWidth 256 <<< 64)
+    let fb := Model.fb (tree.setWidth 256) (leaf.setWidth 256)
     let m := write 68 (write 68 mem 8 32 (fb ||| (height.setWidth 256 <<< 32))) 36 32 X
     read 68 m 8 10 = 0 ∧
       (read 68 m 18 22).setWidth 256 = adrsc (adrs 0 (tree.setWidth 256) FORS_TREE (leaf.setWidth 256)
         (height.setWidth 256) (X >>> 224)) := by
-  simp only [read, write, Nat.reduceMul, Nat.reduceSub]
+  simp only [Model.fb, read, write, Nat.reduceMul, Nat.reduceSub]
   unfold_adrs
   bv_decide
 
 theorem auth_buffer_adrsc (mem : BitVec 544) (layer : BitVec 3) (tree ftree : BitVec 54)
     (fleaf : BitVec 9) (height : BitVec 4) (X : BitVec 256) :
-    let fb := ((ftree.setWidth 256) <<< 104) ||| ((3 : BitVec 256) <<< 96) ||| (fleaf.setWidth 256 <<< 64)
-    let tw := (lb (layer.setWidth 256) (tree.setWidth 256) >>> 64) ||| 0x200000000
+    let fb := Model.fb (ftree.setWidth 256) (fleaf.setWidth 256)
+    let tw := Model.tw (lb (layer.setWidth 256) (tree.setWidth 256))
     let m := write 68 (write 68 (write 68 mem 8 32 (fb ||| (height.setWidth 256 <<< 32))) 0 32 tw) 36 32 X
     read 68 m 8 10 = 0 ∧
       (read 68 m 18 22).setWidth 256 = adrsc (adrs (layer.setWidth 256) (tree.setWidth 256) TREE 0
         (height.setWidth 256) (X >>> 224)) := by
-  simp only [lb, read, write, Nat.reduceMul, Nat.reduceSub]
+  simp only [lb, Model.fb, Model.lb, Model.tw, read, write, Nat.reduceMul, Nat.reduceSub]
   unfold_adrs
   bv_decide
 
 /-- WOTS_PK (Algorithm 8, lines 13-15): type 1, key pair leaf. -/
 theorem wots_pk_adrsc (layer : BitVec 3) (tree : BitVec 54) (leaf : BitVec 9) :
-    let w := lb (layer.setWidth 256) (tree.setWidth 256) ||| (((1 : BitVec 256) <<< 96) ||| (leaf.setWidth 256 <<< 64))
+    let w := Model.wotsPkAdrs (lb (layer.setWidth 256) (tree.setWidth 256)) (leaf.setWidth 256)
     w = adrsc (adrs (layer.setWidth 256) (tree.setWidth 256) WOTS_PK (leaf.setWidth 256) 0 0) ∧
       w >>> 176 = 0 := by
-  simp only [lb]
   unfold_adrs
   bv_decide
 

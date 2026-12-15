@@ -1,0 +1,41 @@
+-- What proofs/yul2lean.py translates from src/SlhDsaSha2_128sVerifier.yul
+-- into VerifierProofs/Model.lean (the syntax is in yul2lean.py). Each line
+-- names one definition the proofs reason about; a Yul change to any of
+-- them changes the model, and the proofs hold of the new code or fail.
+
+-- WOTS+ digits and the chains' entries (Wots.lean)
+wotsDigits := function wotsDigits
+layerDigits := slhVerify let dd
+wotsY(m) := wotsDigits let y
+wotsCsum(y) := wotsDigits let csum
+eWord(dd) := slhVerify span let e .. assign e
+chainEntry[35](dd, e) := slhVerify verbatim 1 #0..34
+
+-- The digest's fields (Digest.lean)
+md(dg) := slhVerify let md
+idxTree(dg) := slhVerify let idxTree
+idxLeaf(dg) := slhVerify let idxLeaf
+
+-- FORS trees and authentication paths (Trees.lean)
+forsX[14](md) := slhVerify let X #0..13
+authX(leaf) := slhVerify let X #14
+xUp(X) := slhVerify assign X #0
+nodeOrder(X) := slhVerify let h
+
+-- Compressed addresses (Adrs.lean)
+seedWord(pk) := slhVerify let seedWord
+fb(idxTree, idxLeaf) := slhVerify let fb
+forsLeafAdrs(fb) := slhVerify mstore 0x36
+heightAdrs[12](fb) := slhVerify mstore * #7..29/2
+lb(layer, tree) := slhVerify let lb
+tw(lb) := slhVerify let tw
+forsRootsAdrs(idxTree, idxLeaf) := slhVerify mstore 0xb6 #0
+wotsHashAdrs(lb, leaf) := slhVerify mstore 0x37
+wotsPkAdrs(lb, leaf) := slhVerify mstore 0xb6 #1
+
+-- The root comparison and strict decoding (Memory.lean)
+rootOk(pk) := slhVerify assign ok
+bytesArg := function bytesArg
+verifyDecode() := runtime span let kRel .. assign go #0
+cLen(kLen) := runtime let cLen
+msgLen(cLen) := runtime assign msgLen #0

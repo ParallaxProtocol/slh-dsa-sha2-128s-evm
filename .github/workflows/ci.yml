@@ -94,8 +94,11 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
+      - name: The model is what the Yul makes
+        run: python3 -I yul2lean.py --check
+
       - name: Proofs
         run: lake build
 
-      - name: The Yul lines they model are in the source
+      - name: The Yul lines they restate by hand are in the source
         run: ./check-sync.sh

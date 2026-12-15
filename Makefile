@@ -30,9 +30,11 @@ check-chains:
 test-copies:
 	./script/gen-test-copies.sh
 
-# The Lean proofs of the verifier's word arithmetic (proofs/, needs elan),
-# and a check that the Yul lines they model are still in the source.
+# The Lean proofs of the verifier's word arithmetic (proofs/, needs elan):
+# the model they reason about generated from the Yul first, and a check that
+# the lines they still restate by hand (the memory layout) are in the source.
 proofs:
+	python3 -I proofs/yul2lean.py
 	cd proofs && lake build
 	./proofs/check-sync.sh
 

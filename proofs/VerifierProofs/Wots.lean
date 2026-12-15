@@ -1,5 +1,6 @@
 import Std.Tactic.BVDecide
 import VerifierProofs.Fips205
+import VerifierProofs.Model
 
 /-!
 # WOTS+ digits and the chains' entry offsets
@@ -34,34 +35,36 @@ macro "unfold_fips" : tactic =>
       Nat.reduceDiv, Nat.reduceMod, Nat.reduceEqDiff, List.cons.injEq, and_true, List.getD_cons_zero,
       List.getD_cons_succ])
 
-/-- `wotsDigits`'s y: the nibble-pair sums, 16 byte lanes, mod 65535. -/
-def lanesMod (m : BitVec 256) : BitVec 256 :=
-  ((m &&& 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f) + ((m >>> 4) &&& 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f)) % 0xffff
+/-- `wotsDigits`'s y, the nibble-pair sums in 16 byte lanes mod 65535: the
+generated `Model.wotsY` (proofs/model.txt). -/
+def lanesMod (m : BitVec 256) : BitVec 256 := Model.wotsY m
 
-/-- `wotsDigits`: the checksum, `sub(sub(480, and(y, 0xff)), shr(8, y))`. -/
-def csumCode (m : BitVec 256) : BitVec 256 :=
-  480 - (lanesMod m &&& 0xff) - (lanesMod m >>> 8)
+/-- `wotsDigits`'s checksum, `Model.wotsCsum` of its y. -/
+def csumCode (m : BitVec 256) : BitVec 256 := Model.wotsCsum (lanesMod m)
 
-/-- `wotsDigits`: the 35 digits as one number, `or(shl(12, m), csum)`. -/
-def digitsCode (m : BitVec 256) : BitVec 256 := (m <<< 12) ||| csumCode m
+/-- `wotsDigits` itself is its digits shifted up 12 over that checksum: the
+generated function and the two lines it is made of agree, so what the
+theorems below show of `csumCode` is of the function the verifier calls. -/
+theorem wotsDigits_eq (m : BitVec 256) : Model.wotsDigits m = (m <<< 12) ||| csumCode m := by
+  simp only [Model.wotsDigits, csumCode, lanesMod, Model.wotsCsum, Model.wotsY]
+
+/-- Each layer's digits are `wotsDigits` of the node, the 16 bytes at 0x56
+(`let dd := wotsDigits(shr(128, mload(0x56)))`, Model.layerDigits): the
+128-bit number the theorems below take as x. -/
+theorem layerDigits_node (mem : BitVec 256 → BitVec 256) :
+    Model.layerDigits mem = Model.wotsDigits (((mem 0x56).extractLsb' 128 128).setWidth 256) := by
+  simp only [Model.layerDigits]
+  congr 1
+  bv_decide
 
 /-- The EVM's BYTE opcode: byte i of a word, big endian. -/
 def evmByte (i : Nat) (w : BitVec 256) : BitVec 256 := (w >>> (8 * (31 - i))) &&& 0xff
 
-/-- The word `e` of entry offsets for the 32 message digits. -/
-def eCode (dd : BitVec 256) : BitVec 256 :=
-  let e := ((dd <<< 116) &&& 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f000000000000000000000000000000000) |||
-    ((dd >>> 8) &&& 0x00000000000000000000000000000000f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0)
-  (e &&& 0x8080808080808080808080808080808080808080808080808080808080808080) ^^^
-    ((e &&& 0x7070707070707070707070707070707070707070707070707070707070707070) +
-      0x1313131313131313131313131313131313131313131313131313131313131313)
-
-/-- Chain c's entry offset, as the verifier passes it to the chain's code
-(chain 32's is handled apart). -/
-def entryCode (dd : BitVec 256) (c : Nat) : BitVec 256 :=
-  if c < 32 then evmByte (if c % 2 = 0 then c / 2 else 16 + c / 2) (eCode dd)
-  else if c = 33 then evmByte 31 ((dd &&& 0xf0) + 19)
-  else evmByte 31 ((dd <<< 4) + 19)
+/-- Chain c's entry offset, as the verifier passes it to the chain's code:
+the second argument of the c-th `verbatim_2i_1o` in `slhVerify`, of the
+layer's dd and e (lines 1149-1150, `Model.eWord`). Chain 32's is its
+JUMPI's condition, handled apart. -/
+def entryCode (dd : BitVec 256) (c : Nat) : BitVec 256 := Model.chainEntry c dd (Model.eWord dd)
 
 /-- What the template needs: (16 · digit + 19) mod 256. -/
 def entryFor (d : BitVec 256) : BitVec 256 := (16 * d + 19) &&& 0xff
@@ -77,13 +80,13 @@ theorem lanesMod_eq (x : BitVec 128) :
         (((x.setWidth 256) >>> 4) &&& 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f)
       ((((y &&& 0x00ff00ff00ff00ff00ff00ff00ff00ff) * 0x00010001000100010001000100010001) >>> 112) &&& 0xffff) +
         256 * (((((y >>> 8) &&& 0x00ff00ff00ff00ff00ff00ff00ff00ff) * 0x00010001000100010001000100010001) >>> 112) &&& 0xffff) := by
-  simp only [lanesMod]
+  simp only [lanesMod, Model.wotsY]
   bv_decide
 
 /-- The checksum is Algorithm 8's: Σ (15 − msg[i]) over the 32 digits. -/
 theorem csum_correct (x : BitVec 128) :
     csumCode (x.setWidth 256) = csum (x.setWidth 256) := by
-  simp only [csumCode, lanesMod_eq]
+  simp only [csumCode, lanesMod_eq, Model.wotsCsum]
   unfold_fips
   bv_decide (config := { timeout := 600 })
 
@@ -91,11 +94,12 @@ theorem csum_correct (x : BitVec 128) :
 digit d: the 32 message digits and the checksum's last two. -/
 theorem entries_correct (x : BitVec 128) :
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-      26, 27, 28, 29, 30, 31, 33, 34].map (entryCode (digitsCode (x.setWidth 256))) =
+      26, 27, 28, 29, 30, 31, 33, 34].map (entryCode (Model.wotsDigits (x.setWidth 256))) =
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
       26, 27, 28, 29, 30, 31, 33, 34].map (fun c => entryFor ((digits (x.setWidth 256)).getD c 0)) := by
   simp only [List.map]
-  simp only [entryCode, eCode, evmByte, entryFor, digitsCode, csumCode, lanesMod_eq]
+  simp only [entryCode, Model.chainEntry, Model.eWord, entryFor, wotsDigits_eq, csumCode, lanesMod_eq,
+    Model.wotsCsum]
   unfold_fips
   bv_decide (config := { timeout := 600 })
 
@@ -103,9 +107,10 @@ theorem entries_correct (x : BitVec 128) :
 JUMPI condition `and(dd, 0x100)` is nonzero exactly when it is 1 (then the
 step with hash address 0 is skipped). -/
 theorem chain32_correct (x : BitVec 128) :
+    let dd := Model.wotsDigits (x.setWidth 256)
     let d := (digits (x.setWidth 256)).getD 32 0
-    d ≤ 1 ∧ ((digitsCode (x.setWidth 256) &&& 0x100) ≠ 0 ↔ d = 1) := by
-  simp only [digitsCode, csumCode, lanesMod_eq]
+    d ≤ 1 ∧ (Model.chainEntry 32 dd (Model.eWord dd) ≠ 0 ↔ d = 1) := by
+  simp only [Model.chainEntry, wotsDigits_eq, csumCode, lanesMod_eq, Model.wotsCsum]
   unfold_fips
   bv_decide (config := { timeout := 600 })
 
@@ -122,8 +127,8 @@ theorem steps_le_510 (x : BitVec 128) : steps (x.setWidth 256) ≤ 510 := by
 /-- The forced worst case (script/gen-test-copies.sh makes dd 480 when it
 runs) is the node 0's digits, which need exactly 510 steps: every message
 chain at full length, the checksum's digits 1, 14 and 0. -/
-theorem forced_worst_case : digitsCode 0 = 480 ∧ steps 0 = 510 := by
-  refine ⟨by decide, ?_⟩
+theorem forced_worst_case : Model.wotsDigits 0 = 480 ∧ steps 0 = 510 := by
+  refine ⟨by simp only [Model.wotsDigits]; decide, ?_⟩
   simp only [steps]
   unfold_fips
   bv_decide
