@@ -458,7 +458,7 @@ def blocks(block):
 
 OPS = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\((?P<params>[^)]*)\)\s*:=\s*(?P<scope>\w+)\s+ops\s+
-        (?P<k1>let|assign)\s+(?P<v1>\w+)\s*\.\.\s*(?P<k2>let|assign)\s+(?P<v2>\w+)\s*$""",
+        (?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?\s*\.\.\s*(?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
     re.X,
 )
 
@@ -476,7 +476,7 @@ class OpsTranslator:
         let h := and(X, 16), h := ...     (h is and(X, 16) wherever it is read)
         X := shr(staticcall(gas(), 2, I, L, O, M), X)    hash I L O M, then shr1
         pop(staticcall(gas(), 2, I, L, O, M))            hash I L O M
-        let f := staticcall(gas(), 2, I, L, O, M)        hash I L O M
+        let f := staticcall(gas(), 2, I, L, O, M)        hash I L O M  (also f := ...)
         { ... }                           its statements, in order
 
     In a hash, I is a number or callvalue() (0: a call with value reverts),
@@ -541,7 +541,7 @@ class OpsTranslator:
             elif s[0] in ("let", "assign") and s[2] == ["h"]:
                 if s[3] != ("call", "and", [("var", "X"), ("num", 16, "16")], s[3][3] if s[3][0] == "call" else None):
                     raise YulError(f"line {line}: h isn't and(X, 16)")
-            elif s[0] == "let" and s[2] == ["f"]:
+            elif s[0] in ("let", "assign") and s[2] == ["f"]:
                 out.append(self.hash(s[3]))
             elif s[0] == "let" and len(s[2]) == 1 and s[2][0] not in ("X", "h", "f"):
                 # a word the section computes from its parameters (seedWord, fb)
@@ -599,13 +599,23 @@ def generate():
             if scope is None:
                 raise YulError(f"model.txt: no scope {op.group('scope')}")
             params = [p.strip() for p in op.group("params").split(",") if p.strip()]
-            top = scope[2]
-            def find(kind, var):
-                hits = [i for i, st in enumerate(top) if st[0] == kind and st[2] == [var]]
-                if len(hits) != 1:
-                    raise YulError(f"model.txt: {line}: {kind} {var} at the top of {op.group('scope')} {len(hits)} times")
-                return hits[0]
-            i1, i2 = find(op.group("k1"), op.group("v1")), find(op.group("k2"), op.group("v2"))
+            # the block, at any depth (not into functions), that holds both
+            # ends, each once
+            # the block, at any depth (not into functions), that holds both
+            # ends: each the Nth of its kind there (#N, 0 by default), and
+            # with no #, the only one
+            def hits(b, k, v):
+                return [i for i, x in enumerate(b[2]) if x[0] == k and x[2] == [v]]
+            def ok(b, k, v, o):
+                h = hits(b, k, v)
+                return len(h) > int(o) if o is not None else len(h) == 1
+            cands = [b for b in blocks(scope) if ok(b, op.group("k1"), op.group("v1"), op.group("o1"))
+                     and ok(b, op.group("k2"), op.group("v2"), op.group("o2"))]
+            if len(cands) != 1:
+                raise YulError(f"model.txt: {line}: {len(cands)} blocks hold both ends")
+            top = cands[0][2]
+            i1 = hits(cands[0], op.group("k1"), op.group("v1"))[int(op.group("o1") or 0)]
+            i2 = hits(cands[0], op.group("k2"), op.group("v2"))[int(op.group("o2") or 0)]
             ot = OpsTranslator(known, params)
             items = ot.stmts(top[i1:i2 + 1], [])
             vals = [p for p in params if p != "s"]

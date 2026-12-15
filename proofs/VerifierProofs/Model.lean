@@ -1048,4 +1048,59 @@ def forsOps (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
   forsOpsBlock13 pk md idxTree idxLeaf ++
   forsOpsSeg4 pk md idxTree idxLeaf
 
+/-- slhVerify: the operations between blocks, run 0 (47). -/
+def authOpsSeg0 (lb leaf : BitVec 256) : List Layout.Op :=
+  let tw := ((lb >>> 64) ||| (0x200000000 : BitVec 256))
+  [.store 0x376 tw,
+   .store 0x3fc tw,
+   .store 0x482 tw,
+   .store 0x508 tw,
+   .store 0x58e tw,
+   .store 0x614 tw,
+   .store 0x69a tw,
+   .store 0x720 tw,
+   .store 0x7a6 tw,
+   .store 0xb6 (lb ||| (((1 : BitVec 256) <<< 96) ||| (leaf <<< 64))),
+   .setX (leaf * (0x80000000000000000000000200000000000000008000000000000010 : BitVec 256)),
+   .storeX 0x39a,
+   .copy (.subH 0x3ae) 0xa2e,
+   .hash 0x80 646 (.addH 0x39e) 16,
+   .shr1,
+   .storeX 0x420,
+   .copy (.subH 0x434) 0xa3e,
+   .hash 0x348 118 (.addH 0x424) 16,
+   .shr1,
+   .storeX 0x4a6,
+   .copy (.subH 0x4ba) 0xa4e,
+   .hash 0x3ce 118 (.addH 0x4aa) 16,
+   .shr1,
+   .storeX 0x52c,
+   .copy (.subH 0x540) 0xa5e,
+   .hash 0x454 118 (.addH 0x530) 16,
+   .shr1,
+   .storeX 0x5b2,
+   .copy (.subH 0x5c6) 0xa6e,
+   .hash 0x4da 118 (.addH 0x5b6) 16,
+   .shr1,
+   .storeX 0x638,
+   .copy (.subH 0x64c) 0xa7e,
+   .hash 0x560 118 (.addH 0x63c) 16,
+   .shr1,
+   .storeX 0x6be,
+   .copy (.subH 0x6d2) 0xa8e,
+   .hash 0x5e6 118 (.addH 0x6c2) 16,
+   .shr1,
+   .storeX 0x744,
+   .copy (.subH 0x758) 0xa9e,
+   .hash 0x66c 118 (.addH 0x748) 16,
+   .shr1,
+   .storeX 0x7ca,
+   .copy (.subH 0x7de) 0xaae,
+   .hash 0x6f2 118 (.addH 0x7ce) 16,
+   .hash 0x778 118 (.lit 0x56) 32]
+
+/-- slhVerify: lines 1272..1321, as memory operations (47), its blocks apart. -/
+def authOps (lb leaf : BitVec 256) : List Layout.Op :=
+  authOpsSeg0 lb leaf
+
 end Model

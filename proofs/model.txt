@@ -43,3 +43,7 @@ msgLen(cLen) := runtime assign msgLen #0
 -- The FORS section as memory operations (Layout.lean): from seedWord to the
 -- T_k call, every write and hash call, as the Yul has them
 forsOps(s, pk, md, idxTree, idxLeaf) := slhVerify ops let seedWord .. let f
+
+-- A hypertree layer's authentication path as memory operations (Layout.lean):
+-- from tw to the call into 0x56, after the layer's chains
+authOps(lb, leaf) := slhVerify ops let tw .. assign f #35
