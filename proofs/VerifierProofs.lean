@@ -5,3 +5,5 @@ import VerifierProofs.Digest
 import VerifierProofs.Adrs
 import VerifierProofs.Memory
 import VerifierProofs.Trees
+import VerifierProofs.Ops
+import VerifierProofs.Layout

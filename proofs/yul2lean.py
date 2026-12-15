@@ -456,6 +456,120 @@ def blocks(block):
                 yield from blocks(sub)
 
 
+OPS = re.compile(
+    r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\((?P<params>[^)]*)\)\s*:=\s*(?P<scope>\w+)\s+ops\s+
+        (?P<k1>let|assign)\s+(?P<v1>\w+)\s*\.\.\s*(?P<k2>let|assign)\s+(?P<v2>\w+)\s*$""",
+    re.X,
+)
+
+
+class OpsTranslator:
+    """Straight-line memory code (the FORS section) as a list of Layout.Op:
+    the statements it may hold, and nothing else.
+
+        mstore(A, X)                      storeX A
+        mstore(A, mload(B))               copy A B      (A may be sub(N, h) or add(N, h))
+        mstore(A, E)                      store A E     (E a word expression of the parameters)
+        calldatacopy(A, add(s, N), L)     cdcopy A N L
+        let X := E                        setX E
+        X := shr(1, X)                    shr1
+        let h := and(X, 16), h := ...     (h is and(X, 16) wherever it is read)
+        X := shr(staticcall(gas(), 2, I, L, O, M), X)    hash I L O M, then shr1
+        pop(staticcall(gas(), 2, I, L, O, M))            hash I L O M
+        let f := staticcall(gas(), 2, I, L, O, M)        hash I L O M
+        { ... }                           its statements, in order
+
+    In a hash, I is a number or callvalue() (0: a call with value reverts),
+    M a number or returndatasize() (32, once a SHA-256 has returned). A
+    hash call is taken to succeed (its flag 1): one that fails leaves too
+    little gas for the next instruction (the verifier's header)."""
+
+    def __init__(self, known, params):
+        self.t = Translator(known)
+        self.params = set(params)
+        self.lets = []  # word values bound in the section: Lean lets before the list
+
+    def num(self, e, what):
+        if e[0] != "num":
+            raise YulError(f"{what}: {e} is not a number")
+        return e[1]
+
+    def addr(self, e):
+        if e[0] == "num":
+            return f"(.lit {e[1]:#x})"
+        if e[0] == "call" and e[1] in ("sub", "add") and e[2][1] == ("var", "h"):
+            n = self.num(e[2][0], "address")
+            return f"(.{e[1]}H {n:#x})"
+        raise YulError(f"line {e[3] if e[0] == 'call' else '?'}: address {e} not a number or N -/+ h")
+
+    def value(self, e, line):
+        fv = set(free_vars(e, []))
+        if not fv <= self.params:
+            raise YulError(f"line {line}: stores {sorted(fv - self.params)}, not parameters")
+        return self.t.e(e)
+
+    def hash(self, c):
+        _, f, a, line = c
+        if f != "staticcall" or len(a) != 6 or a[0] != ("call", "gas", [], a[0][3] if a[0][0] == "call" else None) or a[1][:2] != ("num", 2):
+            raise YulError(f"line {line}: a call that isn't staticcall(gas(), 2, ...)")
+        inp = 0 if a[2][0] == "call" and a[2][1] == "callvalue" else self.num(a[2], f"line {line} input")
+        n = self.num(a[3], f"line {line} length")
+        out = self.addr(a[4])
+        m = 32 if a[5][0] == "call" and a[5][1] == "returndatasize" else self.num(a[5], f"line {line} output length")
+        return f".hash {inp:#x} {n} {out} {m}"
+
+    def stmts(self, run, out):
+        for s in run:
+            line = s[1]
+            if s[0] == "block":
+                self.stmts(s[2], out)
+            elif s[0] == "let" and s[2] == ["X"] or s[0] == "assign" and s[2] == ["X"] and not (s[3][0] == "call" and s[3][1] == "shr"):
+                out.append(f".setX {self.value(s[3], line)}")
+            elif s[0] in ("let", "assign") and s[2] == ["X"]:
+                sh, x = s[3][2]
+                if x != ("var", "X"):
+                    raise YulError(f"line {line}: X := shr(_, {x})")
+                if sh[0] == "num" and sh[1] == 1:
+                    out.append(".shr1")
+                elif sh[0] == "call":
+                    out.append(self.hash(sh))
+                    out.append(".shr1")
+                else:
+                    raise YulError(f"line {line}: X shifted by {sh}")
+            elif s[0] in ("let", "assign") and s[2] == ["h"]:
+                if s[3] != ("call", "and", [("var", "X"), ("num", 16, "16")], s[3][3] if s[3][0] == "call" else None):
+                    raise YulError(f"line {line}: h isn't and(X, 16)")
+            elif s[0] == "let" and s[2] == ["f"]:
+                out.append(self.hash(s[3]))
+            elif s[0] == "let" and len(s[2]) == 1 and s[2][0] not in ("X", "h", "f"):
+                # a word the section computes from its parameters (seedWord, fb)
+                v = s[2][0]
+                self.lets.append(f"  let {v} := {self.value(s[3], line)}")
+                self.params.add(v)
+            elif s[0] == "expr" and s[2][0] == "call":
+                c = s[2]
+                if c[1] == "mstore":
+                    a, v = c[2]
+                    if v == ("var", "X"):
+                        out.append(f".storeX {self.num(a, f'line {line}'):#x}")
+                    elif v[0] == "call" and v[1] == "mload":
+                        out.append(f".copy {self.addr(a)} {self.num(v[2][0], f'line {line}'):#x}")
+                    else:
+                        out.append(f".store {self.num(a, f'line {line}'):#x} {self.value(v, line)}")
+                elif c[1] == "calldatacopy":
+                    d, src, n = c[2]
+                    if not (src[0] == "call" and src[1] == "add" and src[2][0] == ("var", "s")):
+                        raise YulError(f"line {line}: calldatacopy from {src}, not add(s, N)")
+                    out.append(f".cdcopy {self.num(d, 'dst'):#x} {self.num(src[2][1], 'src')} {self.num(n, 'len')}")
+                elif c[1] == "pop" and c[2][0][0] == "call":
+                    out.append(self.hash(c[2][0]))
+                else:
+                    raise YulError(f"line {line}: {c[1]} in a memory section")
+            else:
+                raise YulError(f"line {line}: {s[0]} {s[2] if len(s) > 2 else ''} in a memory section")
+        return out
+
+
 SPEC_LINE = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:\[(?P<n>\d+)\])?(?:\((?P<params>[^)]*)\))?\s*:=\s*
         (?:function\s+(?P<fn>\w+)
@@ -475,6 +589,29 @@ def generate():
     for raw in SPEC.read_text().splitlines():
         line = raw.split("--", 1)[0].strip()
         if not line:
+            continue
+        op = OPS.match(line)
+        if op:
+            name = op.group("name")
+            scope = scopes.get(op.group("scope"))
+            if scope is None:
+                raise YulError(f"model.txt: no scope {op.group('scope')}")
+            params = [p.strip() for p in op.group("params").split(",") if p.strip()]
+            top = scope[2]
+            def find(kind, var):
+                hits = [i for i, st in enumerate(top) if st[0] == kind and st[2] == [var]]
+                if len(hits) != 1:
+                    raise YulError(f"model.txt: {line}: {kind} {var} at the top of {op.group('scope')} {len(hits)} times")
+                return hits[0]
+            i1, i2 = find(op.group("k1"), op.group("v1")), find(op.group("k2"), op.group("v2"))
+            ot = OpsTranslator(known, params)
+            ops = ot.stmts(top[i1:i2 + 1], [])
+            vals = [p for p in params if p != "s"]
+            out.append(f"/-- {op.group('scope')}: lines {top[i1][1]}..{top[i2][1]}, as memory operations ({len(ops)}). -/")
+            out.append(f"def {name} {lean_params(vals, ot.t.uses)} : List Layout.Op :=")
+            out += ot.lets
+            out.append("  [" + ",\n   ".join(ops) + "]")
+            out.append("")
             continue
         sp = SPAN.match(line)
         if sp:
@@ -584,6 +721,7 @@ def generate():
         "-- Generated by proofs/yul2lean.py from src/SlhDsaSha2_128sVerifier.yul,",
         "-- as proofs/model.txt names it. Don't edit: run make proofs.",
         "import VerifierProofs.Evm",
+        "import VerifierProofs.Ops",
         "",
         "set_option linter.unusedVariables false",
         "",

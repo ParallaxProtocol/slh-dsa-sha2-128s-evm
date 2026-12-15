@@ -39,3 +39,7 @@ bytesArg := function bytesArg
 verifyDecode() := runtime span let kRel .. assign go #0
 cLen(kLen) := runtime let cLen
 msgLen(cLen) := runtime assign msgLen #0
+
+-- The FORS section as memory operations (Layout.lean): from seedWord to the
+-- T_k call, every write and hash call, as the Yul has them
+forsOps(s, pk, md, idxTree, idxLeaf) := slhVerify ops let seedWord .. let f
