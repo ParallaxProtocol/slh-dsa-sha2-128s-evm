@@ -47,7 +47,12 @@ fn allowed(c: usize, d: usize) -> bool {
 }
 
 impl Coverage {
-    pub fn compute(code: &Code, pc_hits: &[u64], jumpi: &[[u64; 2]], chains: &[[[[u64; 2]; 16]; 35]]) -> Coverage {
+    pub fn compute(
+        code: &Code,
+        pc_hits: &[u64],
+        jumpi: &[[u64; 2]],
+        chains: &[[[[u64; 2]; 16]; 35]],
+    ) -> Coverage {
         let mut uncovered = Vec::new();
         let mut cur: Option<(usize, usize, Vec<String>, bool)> = None;
         let mut run = 0;
@@ -55,7 +60,13 @@ impl Coverage {
             if pc_hits[pc] > 0 {
                 run += 1;
                 if let Some((a, b, ops, ch)) = cur.take() {
-                    uncovered.push(Run { from_pc: a, to_pc: b, instructions: ops.len(), in_chain_block: ch, ops: summarise(&ops) });
+                    uncovered.push(Run {
+                        from_pc: a,
+                        to_pc: b,
+                        instructions: ops.len(),
+                        in_chain_block: ch,
+                        ops: summarise(&ops),
+                    });
                 }
             } else {
                 let ch = code.chain_block_pcs[pc];
@@ -70,14 +81,29 @@ impl Coverage {
             }
         }
         if let Some((a, b, ops, ch)) = cur {
-            uncovered.push(Run { from_pc: a, to_pc: b, instructions: ops.len(), in_chain_block: ch, ops: summarise(&ops) });
+            uncovered.push(Run {
+                from_pc: a,
+                to_pc: b,
+                instructions: ops.len(),
+                in_chain_block: ch,
+                ops: summarise(&ops),
+            });
         }
 
-        let jumpi_pcs: Vec<usize> = code.instructions.iter().filter(|i| i.1 == 0x57).map(|i| i.0).collect();
+        let jumpi_pcs: Vec<usize> = code
+            .instructions
+            .iter()
+            .filter(|i| i.1 == 0x57)
+            .map(|i| i.0)
+            .collect();
         let jumpis_one_way: Vec<Jumpi> = jumpi_pcs
             .iter()
             .filter(|&&pc| jumpi[pc][0] == 0 || jumpi[pc][1] == 0)
-            .map(|&pc| Jumpi { pc, not_taken: jumpi[pc][0], taken: jumpi[pc][1] })
+            .map(|&pc| Jumpi {
+                pc,
+                not_taken: jumpi[pc][0],
+                taken: jumpi[pc][1],
+            })
             .collect();
 
         let mut missing_acc = Vec::new();
@@ -130,23 +156,61 @@ impl Coverage {
             self.instructions,
             self.uncovered.len()
         );
-        let chain_only = self.uncovered.iter().filter(|r| r.in_chain_block && r.ops.split_whitespace().all(|o| o == "INVALID")).count();
+        let chain_only = self
+            .uncovered
+            .iter()
+            .filter(|r| r.in_chain_block && r.ops.split_whitespace().all(|o| o == "INVALID"))
+            .count();
         println!("  of which only the chain blocks' INVALID padding: {chain_only}");
-        for r in self.uncovered.iter().filter(|r| !(r.in_chain_block && r.ops.split_whitespace().all(|o| o == "INVALID"))) {
-            println!("  pc {:5}..{:5} ({} instr{}): {}", r.from_pc, r.to_pc, r.instructions, if r.in_chain_block { ", chain block" } else { "" }, r.ops);
+        for r in self
+            .uncovered
+            .iter()
+            .filter(|r| !(r.in_chain_block && r.ops.split_whitespace().all(|o| o == "INVALID")))
+        {
+            println!(
+                "  pc {:5}..{:5} ({} instr{}): {}",
+                r.from_pc,
+                r.to_pc,
+                r.instructions,
+                if r.in_chain_block {
+                    ", chain block"
+                } else {
+                    ""
+                },
+                r.ops
+            );
         }
-        println!("JUMPIs taken both ways: {} of {}", self.jumpis_both_ways, self.jumpis);
+        println!(
+            "JUMPIs taken both ways: {} of {}",
+            self.jumpis_both_ways, self.jumpis
+        );
         for j in &self.jumpis_one_way {
-            println!("  pc {:5}: not taken {}, taken {}", j.pc, j.not_taken, j.taken);
+            println!(
+                "  pc {:5}: not taken {}, taken {}",
+                j.pc, j.not_taken, j.taken
+            );
         }
-        let fmt = |v: &[(u8, u8)]| v.iter().map(|(c, d)| format!("{c}:{d}")).collect::<Vec<_>>().join(" ");
+        let fmt = |v: &[(u8, u8)]| {
+            v.iter()
+                .map(|(c, d)| format!("{c}:{d}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         println!(
             "chain entries (chain:digit) never taken by an accepted signature: {}",
-            if self.chain_digits_missing_accepted.is_empty() { "none".into() } else { fmt(&self.chain_digits_missing_accepted) }
+            if self.chain_digits_missing_accepted.is_empty() {
+                "none".into()
+            } else {
+                fmt(&self.chain_digits_missing_accepted)
+            }
         );
         println!(
             "  never taken by a refused one: {}",
-            if self.chain_digits_missing_refused.is_empty() { "none".into() } else { fmt(&self.chain_digits_missing_refused) }
+            if self.chain_digits_missing_refused.is_empty() {
+                "none".into()
+            } else {
+                fmt(&self.chain_digits_missing_refused)
+            }
         );
         println!(
             "  (layer, chain, digit) never taken by an accepted signature: {} of {}",
@@ -166,17 +230,24 @@ impl Coverage {
         let mut v = Vec::new();
         for r in &self.uncovered {
             if !(r.in_chain_block && r.ops.split_whitespace().all(|o| o == "INVALID")) {
-                v.push(format!("instructions at pc {}..{} never ran", r.from_pc, r.to_pc));
+                v.push(format!(
+                    "instructions at pc {}..{} never ran",
+                    r.from_pc, r.to_pc
+                ));
             }
         }
         for j in &self.jumpis_one_way {
             v.push(format!("the JUMPI at pc {} went one way only", j.pc));
         }
         for (c, d) in &self.chain_digits_missing_refused {
-            v.push(format!("chain {c} digit {d} never entered by a refused input"));
+            v.push(format!(
+                "chain {c} digit {d} never entered by a refused input"
+            ));
         }
         for (c, d) in &self.chain_digits_missing_accepted {
-            v.push(format!("chain {c} digit {d} never entered by an accepted signature"));
+            v.push(format!(
+                "chain {c} digit {d} never entered by an accepted signature"
+            ));
         }
         v
     }
@@ -186,6 +257,10 @@ fn summarise(ops: &[String]) -> String {
     if ops.len() <= 12 {
         ops.join(" ")
     } else {
-        format!("{} ... {}", ops[..8].join(" "), ops[ops.len() - 3..].join(" "))
+        format!(
+            "{} ... {}",
+            ops[..8].join(" "),
+            ops[ops.len() - 3..].join(" ")
+        )
     }
 }

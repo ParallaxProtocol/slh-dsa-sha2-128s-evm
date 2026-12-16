@@ -84,7 +84,15 @@ pub fn zero_tail(seed: u64) -> Vector {
 /// Changes R in `sig` until the first layer's chain 33 digit is `want`, or
 /// gives up after `tries`. The FORS part stays: the digest picks new leaves
 /// and the FORS key comes out a hash of them, as random as any.
-pub fn refused(rng: &mut impl Rng, pk: &[u8], ctx: &[u8], hash: &[u8], sig: &mut [u8], want: u8, tries: u64) -> bool {
+pub fn refused(
+    rng: &mut impl Rng,
+    pk: &[u8],
+    ctx: &[u8],
+    hash: &[u8],
+    sig: &mut [u8],
+    want: u8,
+    tries: u64,
+) -> bool {
     for _ in 0..tries {
         rng.fill(&mut sig[..fips205::N]);
         if fips205::layer0_digits(pk, ctx, hash, sig)[33] == want {
@@ -107,7 +115,8 @@ pub fn valid(targets: &[u8], seed: u64) -> Vec<Vector> {
             for t in 0..threads {
                 let (found, done, tries) = (found.clone(), &done, &tries);
                 s.spawn(move || {
-                    let mut rng = ChaCha12Rng::seed_from_u64(seed ^ ((want as u64) << 32) ^ t as u64);
+                    let mut rng =
+                        ChaCha12Rng::seed_from_u64(seed ^ ((want as u64) << 32) ^ t as u64);
                     let key: [u8; 48] = std::array::from_fn(|_| rng.r#gen());
                     let pk = crate::refs::Key::new(key).pk;
                     let s = fips205::Seeded::new(&key[32..]);
@@ -122,10 +131,18 @@ pub fn valid(targets: &[u8], seed: u64) -> Vec<Vector> {
                         let (_, idx_tree, idx_leaf) = fips205::digest(&r, &pk, &m);
                         let fors_pk = fips205::fors_pk_keygen(&s, &key[..16], idx_tree, idx_leaf);
                         tries.fetch_add(1, Ordering::Relaxed);
-                        if fips205::wots_digits(&fors_pk)[33] == want && !done.swap(true, Ordering::Relaxed) {
-                            let csum: u32 = 480 - fips205::wots_digits(&fors_pk)[..32].iter().map(|&d| d as u32).sum::<u32>();
+                        if fips205::wots_digits(&fors_pk)[33] == want
+                            && !done.swap(true, Ordering::Relaxed)
+                        {
+                            let csum: u32 = 480
+                                - fips205::wots_digits(&fors_pk)[..32]
+                                    .iter()
+                                    .map(|&d| d as u32)
+                                    .sum::<u32>();
                             found.lock().unwrap().push(Vector {
-                                note: format!("chain 33 digit {want} in layer 0 (checksum {csum:#x})"),
+                                note: format!(
+                                    "chain 33 digit {want} in layer 0 (checksum {csum:#x})"
+                                ),
                                 seed: format!("0x{}", hex::encode(key)),
                                 ctx: format!("0x{}", hex::encode(ctx)),
                                 digest: format!("0x{}", hex::encode(digest)),

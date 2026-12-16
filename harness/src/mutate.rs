@@ -184,7 +184,11 @@ pub fn mutate(rng: &mut impl Rng, b: &Base) -> Case {
             } else {
                 let parts = splice_parts();
                 let p = parts.choose(rng).unwrap().clone();
-                let r = if family == "splice_sibling" { p } else { p.start..SIG_LEN };
+                let r = if family == "splice_sibling" {
+                    p
+                } else {
+                    p.start..SIG_LEN
+                };
                 sig[r.clone()].copy_from_slice(&sib[r]);
             }
         }
@@ -225,7 +229,17 @@ pub fn mutate(rng: &mut impl Rng, b: &Base) -> Case {
             }
         }
         "sig_len" => {
-            let n = *[0usize, 1, 32, SIG_LEN - 1, SIG_LEN + 1, SIG_LEN + 32, SIG_LEN - 16].choose(rng).unwrap();
+            let n = *[
+                0usize,
+                1,
+                32,
+                SIG_LEN - 1,
+                SIG_LEN + 1,
+                SIG_LEN + 32,
+                SIG_LEN - 16,
+            ]
+            .choose(rng)
+            .unwrap();
             sig.resize(n, 0);
             if n > SIG_LEN {
                 sig[..SIG_LEN].copy_from_slice(b.sig);
@@ -240,5 +254,10 @@ pub fn mutate(rng: &mut impl Rng, b: &Base) -> Case {
         }
         _ => unreachable!(),
     }
-    Case { family, key, hash, sig }
+    Case {
+        family,
+        key,
+        hash,
+        sig,
+    }
 }

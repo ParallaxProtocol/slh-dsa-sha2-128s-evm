@@ -88,10 +88,22 @@ fn base_2b(x: &[u8], b: u32, out_len: usize) -> Vec<u32> {
 /// H_msg (MGF1-SHA-256, 30 bytes) and its split: md, idx_tree, idx_leaf.
 pub fn digest(r: &[u8], pk: &[u8], m_prime: &[u8]) -> ([u8; 21], u64, u32) {
     let (seed, root) = (&pk[..N], &pk[N..2 * N]);
-    let inner = Sha256::new().chain_update(r).chain_update(seed).chain_update(root).chain_update(m_prime).finalize();
+    let inner = Sha256::new()
+        .chain_update(r)
+        .chain_update(seed)
+        .chain_update(root)
+        .chain_update(m_prime)
+        .finalize();
     let mut out = Vec::with_capacity(32);
     // MGF1 with one counter: 32 bytes cover the 30
-    out.extend_from_slice(&Sha256::new().chain_update(r).chain_update(seed).chain_update(inner).chain_update(0u32.to_be_bytes()).finalize());
+    out.extend_from_slice(
+        &Sha256::new()
+            .chain_update(r)
+            .chain_update(seed)
+            .chain_update(inner)
+            .chain_update(0u32.to_be_bytes())
+            .finalize(),
+    );
     let md: [u8; 21] = out[..21].try_into().unwrap();
     let mut t = [0u8; 8];
     t[1..].copy_from_slice(&out[21..28]);
@@ -109,7 +121,13 @@ pub fn prf_msg(sk_prf: &[u8], opt_rand: &[u8], m_prime: &[u8]) -> [u8; N] {
 }
 
 /// Algorithm 17, fors_pkFromSig, for the FORS signature `fors` (14 x 13 n).
-pub fn fors_pk_from_sig(s: &Seeded, fors: &[u8], md: &[u8], idx_tree: u64, idx_leaf: u32) -> [u8; N] {
+pub fn fors_pk_from_sig(
+    s: &Seeded,
+    fors: &[u8],
+    md: &[u8],
+    idx_tree: u64,
+    idx_leaf: u32,
+) -> [u8; N] {
     let indices = base_2b(md, A as u32, K);
     let base = Adrs::new(0, idx_tree, FORS_TREE).key_pair(idx_leaf);
     let mut roots = Vec::with_capacity(K * N);
@@ -132,7 +150,10 @@ pub fn fors_pk_from_sig(s: &Seeded, fors: &[u8], md: &[u8], idx_tree: u64, idx_l
         }
         roots.extend_from_slice(&node);
     }
-    s.hash(&Adrs::new(0, idx_tree, FORS_ROOTS).key_pair(idx_leaf), &[&roots])
+    s.hash(
+        &Adrs::new(0, idx_tree, FORS_ROOTS).key_pair(idx_leaf),
+        &[&roots],
+    )
 }
 
 /// The FORS public key a key pair (idx_tree, idx_leaf) signs with, from
@@ -153,12 +174,18 @@ pub fn fors_pk_keygen(s: &Seeded, sk_seed: &[u8], idx_tree: u64, idx_leaf: u32) 
             len /= 2;
             for t in 0..len {
                 let idx = (i << (A as u32 - z)) + t as u32;
-                level[t] = s.hash(&tree.height(z).index(idx), &[&level[2 * t], &level[2 * t + 1]]);
+                level[t] = s.hash(
+                    &tree.height(z).index(idx),
+                    &[&level[2 * t], &level[2 * t + 1]],
+                );
             }
         }
         roots.extend_from_slice(&level[0]);
     }
-    s.hash(&Adrs::new(0, idx_tree, FORS_ROOTS).key_pair(idx_leaf), &[&roots])
+    s.hash(
+        &Adrs::new(0, idx_tree, FORS_ROOTS).key_pair(idx_leaf),
+        &[&roots],
+    )
 }
 
 /// The 35 WOTS+ digits of a 16-byte message: 32 nibbles, then the
@@ -206,6 +233,9 @@ mod tests {
         let (md, idx_tree, idx_leaf) = digest(&sig[..N], &key.pk, &m);
         let s = Seeded::new(&seed[32..]);
         let from_sig = fors_pk_from_sig(&s, &sig[N..N + K * 13 * N], &md, idx_tree, idx_leaf);
-        assert_eq!(from_sig, fors_pk_keygen(&s, &seed[..16], idx_tree, idx_leaf));
+        assert_eq!(
+            from_sig,
+            fors_pk_keygen(&s, &seed[..16], idx_tree, idx_leaf)
+        );
     }
 }

@@ -68,7 +68,9 @@ fn load(cd: &[u8], i: U256) -> U256 {
 /// only take arguments within the calldata, so this pads nothing then).
 fn bytes_of(cd: &[u8], off: U256, len: U256) -> Vec<u8> {
     let (o, l) = (off.to::<usize>(), len.to::<usize>());
-    (o..o + l).map(|i| cd.get(i).copied().unwrap_or(0)).collect()
+    (o..o + l)
+        .map(|i| cd.get(i).copied().unwrap_or(0))
+        .collect()
 }
 
 const TWO32: U256 = U256::from_limbs([1 << 32, 0, 0, 0]);
@@ -100,21 +102,32 @@ pub fn expect(cd: &[u8], value: u64) -> Judged {
     let sel = load(cd, U256::ZERO) >> 224;
     let is = |s: &str| sel == U256::from(u32::from_be_bytes(selector(s)));
     if value != 0 {
-        return Judged { want: Want::Revert, entry: "with_value", accepted: None };
+        return Judged {
+            want: Want::Revert,
+            entry: "with_value",
+            accepted: None,
+        };
     }
     let cds = U256::from(cd.len());
     if is("verify(bytes,bytes32,bytes)") {
         let k_rel = load(cd, U256::from(4u64));
         let s_rel = load(cd, U256::from(0x44u64));
-        let refused = Judged { want: Want::Word(magic_word([0xff; 4])), entry: "verify", accepted: None };
+        let refused = Judged {
+            want: Want::Word(magic_word([0xff; 4])),
+            entry: "verify",
+            accepted: None,
+        };
         if k_rel >= TWO32 || s_rel >= TWO32 {
             return refused;
         }
         let (k_off, s_off) = (k_rel + U256::from(0x24u64), s_rel + U256::from(0x24u64));
         let k_len = load(cd, k_rel + U256::from(4u64));
         let s_len = load(cd, s_rel + U256::from(4u64));
-        if k_len < U256::from(32u64) || k_len > U256::from(287u64) || s_len != U256::from(refs::SIG_LEN)
-            || k_off + k_len > cds || s_off + U256::from(refs::SIG_LEN) > cds
+        if k_len < U256::from(32u64)
+            || k_len > U256::from(287u64)
+            || s_len != U256::from(refs::SIG_LEN)
+            || k_off + k_len > cds
+            || s_off + U256::from(refs::SIG_LEN) > cds
         {
             return refused;
         }
@@ -123,7 +136,11 @@ pub fn expect(cd: &[u8], value: u64) -> Judged {
         let sig = bytes_of(cd, s_off, U256::from(refs::SIG_LEN));
         let ok = refs::rc_verify(&key[..32], &hash, &key[32..], &sig);
         let a = if ok { MAGIC } else { [0xff; 4] };
-        return Judged { want: Want::Word(magic_word(a)), entry: "verify", accepted: Some(ok) };
+        return Judged {
+            want: Want::Word(magic_word(a)),
+            entry: "verify",
+            accepted: Some(ok),
+        };
     }
     if is("verifyInternal(bytes32,bytes,bytes)") {
         let m = bytes_arg(cd, 0x24);
@@ -133,20 +150,44 @@ pub fn expect(cd: &[u8], value: u64) -> Judged {
                 if s_len == U256::from(refs::SIG_LEN) && m_len < U256::from(0x10000u64) =>
             {
                 let pk = load(cd, U256::from(4u64)).to_be_bytes::<32>();
-                let ok = refs::rc_verify_internal(&pk, &bytes_of(cd, m_off, m_len), &bytes_of(cd, s_off, s_len));
-                Judged { want: Want::Word(bool_word(ok)), entry: "verifyInternal", accepted: Some(ok) }
+                let ok = refs::rc_verify_internal(
+                    &pk,
+                    &bytes_of(cd, m_off, m_len),
+                    &bytes_of(cd, s_off, s_len),
+                );
+                Judged {
+                    want: Want::Word(bool_word(ok)),
+                    entry: "verifyInternal",
+                    accepted: Some(ok),
+                }
             }
-            _ => Judged { want: Want::Word(bool_word(false)), entry: "verifyInternal", accepted: None },
+            _ => Judged {
+                want: Want::Word(bool_word(false)),
+                entry: "verifyInternal",
+                accepted: None,
+            },
         };
     }
     if is("validKey(bytes)") {
         let ok = matches!(bytes_arg(cd, 4), Some((_, l)) if l >= U256::from(32u64) && l <= U256::from(287u64));
-        return Judged { want: Want::Word(bool_word(ok)), entry: "validKey", accepted: None };
+        return Judged {
+            want: Want::Word(bool_word(ok)),
+            entry: "validKey",
+            accepted: None,
+        };
     }
     if is("VERIFY_GAS_BOUND()") {
-        return Judged { want: Want::Word(U256::from(950_000u64).to_be_bytes::<32>()), entry: "gas_bound", accepted: None };
+        return Judged {
+            want: Want::Word(U256::from(950_000u64).to_be_bytes::<32>()),
+            entry: "gas_bound",
+            accepted: None,
+        };
     }
-    Judged { want: Want::Revert, entry: "unknown", accepted: None }
+    Judged {
+        want: Want::Revert,
+        entry: "unknown",
+        accepted: None,
+    }
 }
 
 // ---- Generating ----
@@ -236,12 +277,21 @@ pub fn generate(rng: &mut impl Rng, m: &Material) -> (&'static str, Vec<u8>, u64
         v
     };
     let (family, sel): (&'static str, Vec<u8>) = match pick {
-        0..=44 => ("raw_verify", selector("verify(bytes,bytes32,bytes)").to_vec()),
-        45..=69 => ("raw_internal", selector("verifyInternal(bytes32,bytes,bytes)").to_vec()),
+        0..=44 => (
+            "raw_verify",
+            selector("verify(bytes,bytes32,bytes)").to_vec(),
+        ),
+        45..=69 => (
+            "raw_internal",
+            selector("verifyInternal(bytes32,bytes,bytes)").to_vec(),
+        ),
         70..=79 => ("raw_valid_key", selector("validKey(bytes)").to_vec()),
         80..=83 => ("raw_gas_bound", selector("VERIFY_GAS_BOUND()").to_vec()),
         84..=93 => ("raw_selector", (0..4).map(|_| rng.r#gen()).collect()),
-        _ => ("raw_short", (0..rng.gen_range(0..4)).map(|_| rng.r#gen()).collect()),
+        _ => (
+            "raw_short",
+            (0..rng.gen_range(0..4)).map(|_| rng.r#gen()).collect(),
+        ),
     };
     if family == "raw_short" {
         return (family, sel, 0);
@@ -303,7 +353,11 @@ pub fn generate(rng: &mut impl Rng, m: &Material) -> (&'static str, Vec<u8>, u64
     }
     cd.extend_from_slice(&sel);
     cd.extend_from_slice(&args);
-    let value = if rng.gen_range(0..50) == 0 { 1 + rng.gen_range(0..1000) } else { 0 };
+    let value = if rng.gen_range(0..50) == 0 {
+        1 + rng.gen_range(0..1000)
+    } else {
+        0
+    };
     (family, cd, value)
 }
 
@@ -325,8 +379,14 @@ mod tests {
         assert_eq!(j.accepted, None);
         let j = expect(&code::verify_internal_call(&hash, &key, &sig), 0);
         assert_eq!((j.entry, j.accepted), ("verifyInternal", Some(false)));
-        assert_eq!(expect(&code::valid_key_call(&key), 0).want, Want::Word(bool_word(true)));
-        assert_eq!(expect(&code::valid_key_call(&[0u8; 288]), 0).want, Want::Word(bool_word(false)));
+        assert_eq!(
+            expect(&code::valid_key_call(&key), 0).want,
+            Want::Word(bool_word(true))
+        );
+        assert_eq!(
+            expect(&code::valid_key_call(&[0u8; 288]), 0).want,
+            Want::Word(bool_word(false))
+        );
         assert_eq!(expect(&code::gas_bound_call(), 0).entry, "gas_bound");
         assert_eq!(expect(&[], 0).want, Want::Revert);
         assert_eq!(expect(&code::gas_bound_call(), 5).want, Want::Revert);

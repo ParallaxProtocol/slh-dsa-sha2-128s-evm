@@ -108,8 +108,13 @@ fn opts() -> Opts {
             i += 1;
             continue;
         }
-        let v = args.get(i + 1).unwrap_or_else(|| panic!("{} needs a value", args[i]));
-        let num = || v.parse::<u64>().unwrap_or_else(|_| panic!("{}: not a number: {v}", args[i]));
+        let v = args
+            .get(i + 1)
+            .unwrap_or_else(|| panic!("{} needs a value", args[i]));
+        let num = || {
+            v.parse::<u64>()
+                .unwrap_or_else(|_| panic!("{}: not a number: {v}", args[i]))
+        };
         match args[i].as_str() {
             "--keys" => o.keys = num(),
             "--sigs-per-key" => o.sigs_per_key = num().max(2) as usize,
@@ -298,7 +303,14 @@ impl Worker {
         }
     }
 
-    fn finding(&mut self, what: String, case: &Case, yul: String, references: Vec<(String, bool)>, gas: u64) {
+    fn finding(
+        &mut self,
+        what: String,
+        case: &Case,
+        yul: String,
+        references: Vec<(String, bool)>,
+        gas: u64,
+    ) {
         if !self.quiet {
             eprintln!("FINDING [{}]: {what}", case.family);
         }
@@ -318,7 +330,9 @@ impl Worker {
     /// Runs one case through the verifier and the references.
     fn run(&mut self, case: &Case, expect_valid: Option<bool>, rng: &mut impl Rng) {
         self.cases += 1;
-        let out = self.evm.call_verifier(code::verify_call(&case.key, &case.hash, &case.sig));
+        let out = self
+            .evm
+            .call_verifier(code::verify_call(&case.key, &case.hash, &case.sig));
         let yul = match &out.output {
             Some(o) if *o == answer_word(MAGIC) => Some(true),
             Some(o) if *o == answer_word(INVALID) => Some(false),
@@ -328,31 +342,56 @@ impl Worker {
         let bad_entry = self.evm.tracer().bad_entry.take();
 
         let well_formed = (32..=287).contains(&case.key.len());
-        let (pk, ctx) = if well_formed { case.key.split_at(32) } else { (&[][..], &[][..]) };
+        let (pk, ctx) = if well_formed {
+            case.key.split_at(32)
+        } else {
+            (&[][..], &[][..])
+        };
         let mut refs: Vec<(String, bool)> = if well_formed {
             vec![
-                ("rustcrypto".into(), refs::rc_verify(pk, &case.hash, ctx, &case.sig)),
-                ("openssl".into(), refs::ossl_verify(pk, &case.hash, ctx, &case.sig)),
-                ("circl".into(), self.circl.verify(pk, &case.hash, ctx, &case.sig)),
+                (
+                    "rustcrypto".into(),
+                    refs::rc_verify(pk, &case.hash, ctx, &case.sig),
+                ),
+                (
+                    "openssl".into(),
+                    refs::ossl_verify(pk, &case.hash, ctx, &case.sig),
+                ),
+                (
+                    "circl".into(),
+                    self.circl.verify(pk, &case.hash, ctx, &case.sig),
+                ),
             ]
         } else {
             vec![("length rule".into(), false)]
         };
         if self.cases % self.everleaf_every() == 0 {
             self.tally.everleaf_runs += 1;
-            let e = self.evm.call_everleaf(code::verify_call(&case.key, &case.hash, &case.sig));
+            let e = self
+                .evm
+                .call_everleaf(code::verify_call(&case.key, &case.hash, &case.sig));
             let v = match e {
                 Some(o) if o == answer_word(MAGIC) => true,
                 Some(o) if o == answer_word(INVALID) => false,
                 other => {
-                    self.finding(format!("Everleaf returned {other:?}"), case, format!("{yul:?}"), refs.clone(), out.gas);
+                    self.finding(
+                        format!("Everleaf returned {other:?}"),
+                        case,
+                        format!("{yul:?}"),
+                        refs.clone(),
+                        out.gas,
+                    );
                     false
                 }
             };
             refs.push(("everleaf".into(), v));
         }
 
-        let fam = self.tally.families.entry(case.family.to_string()).or_default();
+        let fam = self
+            .tally
+            .families
+            .entry(case.family.to_string())
+            .or_default();
         fam[0] += 1;
         fam[1] += (yul == Some(true)) as u64;
         self.tally.max_gas_any = self.tally.max_gas_any.max(out.gas);
@@ -372,19 +411,49 @@ impl Worker {
             self.finding(e, case, yul_s.clone(), refs.clone(), out.gas);
         }
         if yul.is_none() {
-            self.finding("the verifier reverted, halted or returned something else".into(), case, yul_s.clone(), refs.clone(), out.gas);
+            self.finding(
+                "the verifier reverted, halted or returned something else".into(),
+                case,
+                yul_s.clone(),
+                refs.clone(),
+                out.gas,
+            );
         }
         if out.gas > self.bound {
-            self.finding(format!("{} gas, over VERIFY_GAS_BOUND {}", out.gas, self.bound), case, yul_s.clone(), refs.clone(), out.gas);
+            self.finding(
+                format!("{} gas, over VERIFY_GAS_BOUND {}", out.gas, self.bound),
+                case,
+                yul_s.clone(),
+                refs.clone(),
+                out.gas,
+            );
         }
         if refs.iter().any(|r| r.1 != refs[0].1) {
-            self.finding("the references disagree".into(), case, yul_s.clone(), refs.clone(), out.gas);
+            self.finding(
+                "the references disagree".into(),
+                case,
+                yul_s.clone(),
+                refs.clone(),
+                out.gas,
+            );
         } else if yul.is_some_and(|y| y != refs[0].1) {
-            self.finding("the verifier disagrees with the references".into(), case, yul_s.clone(), refs.clone(), out.gas);
+            self.finding(
+                "the verifier disagrees with the references".into(),
+                case,
+                yul_s.clone(),
+                refs.clone(),
+                out.gas,
+            );
         }
         if let Some(e) = expect_valid {
             if yul != Some(e) {
-                self.finding(format!("expected {e}"), case, yul_s.clone(), refs.clone(), out.gas);
+                self.finding(
+                    format!("expected {e}"),
+                    case,
+                    yul_s.clone(),
+                    refs.clone(),
+                    out.gas,
+                );
             }
         }
         // the first layer's 35 digits the verifier entered its chains with
@@ -395,7 +464,9 @@ impl Worker {
             let order_ok = entries.iter().filter(|e| e.0 == 0).map(|e| e.1).eq(0..35u8);
             if !order_ok || have[..] != want[..] {
                 self.finding(
-                    format!("layer 0 chain digits {have:?} (in order: {order_ok}), FIPS 205's {want:?}"),
+                    format!(
+                        "layer 0 chain digits {have:?} (in order: {order_ok}), FIPS 205's {want:?}"
+                    ),
                     case,
                     yul_s.clone(),
                     refs.clone(),
@@ -407,13 +478,25 @@ impl Worker {
         // not: no early exit, so its gas depends only on the digits and the
         // context's length
         if well_formed && case.sig.len() == refs::SIG_LEN && entries.len() != 7 * 35 {
-            self.finding(format!("{} chain entries for a well-formed call, not 245", entries.len()), case, yul_s.clone(), refs.clone(), out.gas);
+            self.finding(
+                format!(
+                    "{} chain entries for a well-formed call, not 245",
+                    entries.len()
+                ),
+                case,
+                yul_s.clone(),
+                refs.clone(),
+                out.gas,
+            );
         }
 
         // the gas a caller must forward: within the bound, the bound
         // answering, and less failing closed (gas.rs); for every valid
         // signature and every GAS_EVERY-th other well-formed input
-        if well_formed && case.sig.len() == refs::SIG_LEN && (expect_valid.is_some() || self.cases % GAS_EVERY == 0) {
+        if well_formed
+            && case.sig.len() == refs::SIG_LEN
+            && (expect_valid.is_some() || self.cases % GAS_EVERY == 0)
+        {
             if let Some(o) = out.output.as_ref().filter(|o| o.len() == 32) {
                 let want: [u8; 32] = o[..].try_into().unwrap();
                 let data = code::verify_call(&case.key, &case.hash, &case.sig);
@@ -423,9 +506,18 @@ impl Worker {
                 if yul == Some(true) {
                     self.tally.need_accepted = self.tally.need_accepted.max(c.need);
                 }
-                self.tally.need_over_used = self.tally.need_over_used.max(c.need.saturating_sub(out.gas));
+                self.tally.need_over_used = self
+                    .tally
+                    .need_over_used
+                    .max(c.need.saturating_sub(out.gas));
                 for p in c.problems {
-                    self.finding(format!("gas: {p}"), case, yul_s.clone(), refs.clone(), out.gas);
+                    self.finding(
+                        format!("gas: {p}"),
+                        case,
+                        yul_s.clone(),
+                        refs.clone(),
+                        out.gas,
+                    );
                 }
             }
         }
@@ -434,7 +526,8 @@ impl Worker {
         // same answer; out of range or not within the calldata, the invalid
         // one, never a revert
         if well_formed && case.sig.len() == refs::SIG_LEN && yul.is_some() {
-            let (name, data, expect) = code::verify_call_variant(rng, &case.key, &case.hash, &case.sig);
+            let (name, data, expect) =
+                code::verify_call_variant(rng, &case.key, &case.hash, &case.sig);
             let o = self.evm.call_verifier(data);
             self.evm.tracer().entries.clear();
             let _ = self.evm.tracer().bad_entry.take();
@@ -447,7 +540,11 @@ impl Worker {
             e[1] += (o.output.as_deref() == Some(&answer_word(MAGIC)[..])) as u64;
             if o.output != want {
                 self.finding(
-                    format!("{name}: returned {:?}, want {:?}", o.output.as_ref().map(hex::encode), want.map(hex::encode)),
+                    format!(
+                        "{name}: returned {:?}, want {:?}",
+                        o.output.as_ref().map(hex::encode),
+                        want.map(hex::encode)
+                    ),
                     case,
                     yul_s.clone(),
                     refs.clone(),
@@ -455,7 +552,13 @@ impl Worker {
                 );
             }
             if o.gas > self.bound {
-                self.finding(format!("{name}: {} gas, over VERIFY_GAS_BOUND", o.gas), case, yul_s.clone(), refs.clone(), o.gas);
+                self.finding(
+                    format!("{name}: {} gas, over VERIFY_GAS_BOUND", o.gas),
+                    case,
+                    yul_s.clone(),
+                    refs.clone(),
+                    o.gas,
+                );
             }
         }
 
@@ -466,14 +569,19 @@ impl Worker {
             m.extend_from_slice(ctx);
             m.extend_from_slice(&case.hash);
             let pk32: [u8; 32] = pk.try_into().unwrap();
-            let o = self.evm.call_verifier(code::verify_internal_call(&pk32, &m, &case.sig));
+            let o = self
+                .evm
+                .call_verifier(code::verify_internal_call(&pk32, &m, &case.sig));
             self.evm.tracer().entries.clear();
             let want = refs::rc_verify_internal(pk, &m, &case.sig);
-            let mut w = vec![0u8; 32];
+            let mut w = [0u8; 32];
             w[31] = want as u8;
             if o.output.as_deref() != Some(&w[..]) {
                 self.finding(
-                    format!("verifyInternal returned {:?}, RustCrypto says {want}", o.output.as_ref().map(hex::encode)),
+                    format!(
+                        "verifyInternal returned {:?}, RustCrypto says {want}",
+                        o.output.as_ref().map(hex::encode)
+                    ),
                     case,
                     yul_s,
                     refs,
@@ -491,7 +599,11 @@ impl Worker {
         let out = self.evm.call_verifier_value(data.clone(), value);
         self.evm.tracer().entries.clear();
         let _ = self.evm.tracer().bad_entry.take();
-        let e = self.tally.families.entry(format!("{family}/{}", judged.entry)).or_default();
+        let e = self
+            .tally
+            .families
+            .entry(format!("{family}/{}", judged.entry))
+            .or_default();
         e[0] += 1;
         e[1] += (judged.accepted == Some(true)) as u64;
         let ok = match &judged.want {
@@ -508,7 +620,10 @@ impl Worker {
             ));
         }
         if out.gas > self.bound && judged.want != raw::Want::Revert {
-            problems.push(format!("raw {family}: {} gas, over VERIFY_GAS_BOUND", out.gas));
+            problems.push(format!(
+                "raw {family}: {} gas, over VERIFY_GAS_BOUND",
+                out.gas
+            ));
         }
         for what in problems {
             if !self.quiet {
@@ -516,13 +631,24 @@ impl Worker {
             }
             self.tally.findings.push(Finding {
                 what,
-                calldata: format!("{}{}", hex0x(&data), if value != 0 { format!(" value {value}") } else { String::new() }),
+                calldata: format!(
+                    "{}{}",
+                    hex0x(&data),
+                    if value != 0 {
+                        format!(" value {value}")
+                    } else {
+                        String::new()
+                    }
+                ),
                 family: family.to_string(),
                 key: String::new(),
                 hash: String::new(),
                 sig: String::new(),
                 yul: String::new(),
-                references: judged.accepted.map(|a| vec![("rustcrypto".to_string(), a)]).unwrap_or_default(),
+                references: judged
+                    .accepted
+                    .map(|a| vec![("rustcrypto".to_string(), a)])
+                    .unwrap_or_default(),
                 gas: out.gas,
             });
         }
@@ -541,7 +667,12 @@ impl Worker {
         let seed: [u8; 48] = std::array::from_fn(|_| rng.r#gen());
         let key = Key::new(seed);
         let circl_pk = self.circl.pk(&seed);
-        assert_eq!(circl_pk, key.pk, "circl and RustCrypto derive different public keys from {}", hex::encode(seed));
+        assert_eq!(
+            circl_pk,
+            key.pk,
+            "circl and RustCrypto derive different public keys from {}",
+            hex::encode(seed)
+        );
         let ctx = context(&mut rng);
         let mut vkey = key.pk.to_vec();
         vkey.extend_from_slice(&ctx);
@@ -557,9 +688,18 @@ impl Worker {
                 let b = refs::ossl_sign(&key, &hash, &ctx, &rand);
                 let c = self.circl.sign(&key.seed, &hash, &ctx, &rand);
                 if a != b || a != c {
-                    let case = Case { family: "cross_sign", key: vkey.clone(), hash, sig: a.clone() };
+                    let case = Case {
+                        family: "cross_sign",
+                        key: vkey.clone(),
+                        hash,
+                        sig: a.clone(),
+                    };
                     self.finding(
-                        format!("signers disagree: RustCrypto = OpenSSL {}, RustCrypto = circl {}", a == b, a == c),
+                        format!(
+                            "signers disagree: RustCrypto = OpenSSL {}, RustCrypto = circl {}",
+                            a == b,
+                            a == c
+                        ),
                         &case,
                         String::new(),
                         vec![],
@@ -577,10 +717,31 @@ impl Worker {
         let stranger = &sh.strangers[(i as usize) % sh.strangers.len()];
         for j in 0..sigs.len() {
             let (k, hash, sig) = &sigs[j];
-            let siblings: Vec<_> = sigs.iter().enumerate().filter(|(x, _)| *x != j).map(|(_, s)| s.clone()).collect();
-            self.run(&Case { family: "valid", key: k.clone(), hash: *hash, sig: sig.clone() }, Some(true), &mut rng);
+            let siblings: Vec<_> = sigs
+                .iter()
+                .enumerate()
+                .filter(|(x, _)| *x != j)
+                .map(|(_, s)| s.clone())
+                .collect();
+            self.run(
+                &Case {
+                    family: "valid",
+                    key: k.clone(),
+                    hash: *hash,
+                    sig: sig.clone(),
+                },
+                Some(true),
+                &mut rng,
+            );
             for _ in 0..o.raw {
-                self.raw(&raw::Material { key: k, hash: *hash, sig }, &mut rng);
+                self.raw(
+                    &raw::Material {
+                        key: k,
+                        hash: *hash,
+                        sig,
+                    },
+                    &mut rng,
+                );
             }
             let base = Base {
                 key: k,
@@ -601,7 +762,16 @@ impl Worker {
         let mut sig = sig.clone();
         let (pk, ctx) = k.split_at(32);
         if grind::refused(&mut rng, pk, ctx, hash, &mut sig, want, 2_000_000) {
-            self.run(&Case { family: "grind_chain33_refused", key: k.clone(), hash: *hash, sig }, Some(false), &mut rng);
+            self.run(
+                &Case {
+                    family: "grind_chain33_refused",
+                    key: k.clone(),
+                    hash: *hash,
+                    sig,
+                },
+                Some(false),
+                &mut rng,
+            );
         } else if !self.quiet {
             eprintln!("  no refused input for chain 33 digit {want} in 2,000,000 tries");
         }
@@ -637,11 +807,25 @@ fn fixed_checks(w: &mut Worker) -> u64 {
     for n in 0..=320usize {
         let key = vec![0xa5u8; n];
         let o = w.evm.call_verifier(code::valid_key_call(&key));
-        let mut want = vec![0u8; 32];
+        let mut want = [0u8; 32];
         want[31] = (32..=287).contains(&n) as u8;
         if o.output.as_deref() != Some(&want[..]) {
-            let case = Case { family: "validKey", key, hash: [0; 32], sig: vec![] };
-            w.finding(format!("validKey of {n} bytes returned {:?}", o.output.map(hex::encode)), &case, String::new(), vec![], 0);
+            let case = Case {
+                family: "validKey",
+                key,
+                hash: [0; 32],
+                sig: vec![],
+            };
+            w.finding(
+                format!(
+                    "validKey of {n} bytes returned {:?}",
+                    o.output.map(hex::encode)
+                ),
+                &case,
+                String::new(),
+                vec![],
+                0,
+            );
         }
     }
     dispatch_checks(w);
@@ -652,7 +836,9 @@ fn fixed_checks(w: &mut Worker) -> u64 {
 /// The forced worst case's gas to forward, at every context length, the
 /// lengths split over all cores.
 fn worst_case_checks(w: &mut Worker, sh: &Shared, bound: u64, seed: u64) -> Vec<u64> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(256);
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(256);
     let parts: Vec<(Vec<u64>, Vec<String>)> = std::thread::scope(|s| {
         let hs: Vec<_> = (0..threads)
             .map(|t| {
@@ -669,7 +855,12 @@ fn worst_case_checks(w: &mut Worker, sh: &Shared, bound: u64, seed: u64) -> Vec<
     let needs: Vec<u64> = parts.iter().flat_map(|p| p.0.clone()).collect();
     let problems: Vec<String> = parts.into_iter().flat_map(|p| p.1).collect();
     for p in problems {
-        let case = Case { family: "worst_case_gas", key: vec![], hash: [0; 32], sig: vec![] };
+        let case = Case {
+            family: "worst_case_gas",
+            key: vec![],
+            hash: [0; 32],
+            sig: vec![],
+        };
         w.finding(p, &case, String::new(), vec![], 0);
     }
     needs
@@ -680,7 +871,12 @@ fn worst_case_checks(w: &mut Worker, sh: &Shared, bound: u64, seed: u64) -> Vec<
 /// within the calldata, without reverting.
 fn dispatch_checks(w: &mut Worker) {
     let fail = |w: &mut Worker, what: String| {
-        let case = Case { family: "dispatch", key: vec![], hash: [0; 32], sig: vec![] };
+        let case = Case {
+            family: "dispatch",
+            key: vec![],
+            hash: [0; 32],
+            sig: vec![],
+        };
         w.finding(what, &case, String::new(), vec![], 0);
     };
     let word = |n: u64, high: u8| {
@@ -695,14 +891,32 @@ fn dispatch_checks(w: &mut Worker) {
         v
     };
     // with value, to each function, and to the fallback
-    for data in [code::verify_call(&[1; 51], &[2; 32], &[3; 7856]), code::gas_bound_call(), code::valid_key_call(&[0; 40]), vec![]] {
+    for data in [
+        code::verify_call(&[1; 51], &[2; 32], &[3; 7856]),
+        code::gas_bound_call(),
+        code::valid_key_call(&[0; 40]),
+        vec![],
+    ] {
         let o = w.evm.call_verifier_value(data.clone(), 1);
         if o.output.is_some() {
-            fail(w, format!("a call with value succeeded: {}", hex::encode(&data[..data.len().min(4)])));
+            fail(
+                w,
+                format!(
+                    "a call with value succeeded: {}",
+                    hex::encode(&data[..data.len().min(4)])
+                ),
+            );
         }
     }
     // unknown selectors and calldata shorter than one
-    for data in [vec![], vec![0x02], vec![0x02, 0x4a, 0xd3], vec![0xde, 0xad, 0xbe, 0xef], vec![0, 0, 0, 0], vec![0x02, 0x4a, 0xd3, 0x19]] {
+    for data in [
+        vec![],
+        vec![0x02],
+        vec![0x02, 0x4a, 0xd3],
+        vec![0xde, 0xad, 0xbe, 0xef],
+        vec![0, 0, 0, 0],
+        vec![0x02, 0x4a, 0xd3, 0x19],
+    ] {
         let o = w.evm.call_verifier(data.clone());
         if o.output.is_some() {
             fail(w, format!("selector {} didn't revert", hex::encode(&data)));
@@ -740,34 +954,53 @@ fn dispatch_checks(w: &mut Worker) {
     for (i, (data, want)) in cases.into_iter().enumerate() {
         let o = w.evm.call_verifier(data);
         if o.output.as_deref() != Some(&bool_word(want)[..]) {
-            fail(w, format!("validKey case {i}: returned {:?}, want {want}", o.output.map(hex::encode)));
+            fail(
+                w,
+                format!(
+                    "validKey case {i}: returned {:?}, want {want}",
+                    o.output.map(hex::encode)
+                ),
+            );
         }
     }
     // verifyInternal(bytes32, bytes, bytes): M' or the signature out of
     // range, M' of 2^16 bytes or more (within the calldata), a signature
     // of the wrong length
     let sel = code::selector("verifyInternal(bytes32,bytes,bytes)");
-    let vi_at = |m_off: [u8; 32], m_len: [u8; 32], m: usize, s_high: u8, s_len: [u8; 32], s: usize| {
-        let mut c = sel.to_vec();
-        c.extend_from_slice(&[7; 32]);
-        c.extend_from_slice(&m_off);
-        let s_at = 0x60 + 32 + m;
-        c.extend_from_slice(&word(s_at as u64, s_high));
-        c.extend_from_slice(&m_len);
-        c.extend(std::iter::repeat_n(0x5a, m));
-        c.extend_from_slice(&s_len);
-        c.extend(std::iter::repeat_n(0xa5, s));
-        c
-    };
+    let vi_at =
+        |m_off: [u8; 32], m_len: [u8; 32], m: usize, s_high: u8, s_len: [u8; 32], s: usize| {
+            let mut c = sel.to_vec();
+            c.extend_from_slice(&[7; 32]);
+            c.extend_from_slice(&m_off);
+            let s_at = 0x60 + 32 + m;
+            c.extend_from_slice(&word(s_at as u64, s_high));
+            c.extend_from_slice(&m_len);
+            c.extend(std::iter::repeat_n(0x5a, m));
+            c.extend_from_slice(&s_len);
+            c.extend(std::iter::repeat_n(0xa5, s));
+            c
+        };
     let vi = |m_off, m_len, m, s_len, s| vi_at(m_off, m_len, m, 0, s_len, s);
     let n = 7856;
     let vcases: Vec<Vec<u8>> = vec![
         vi(word(0x60, 1), word(40, 0), 40, word(n, 0), n as usize),
         vi(word(0x60, 0), word(40, 1), 40, word(n, 0), n as usize),
         vi(word(0x60, 0), word(1 << 32, 0), 40, word(n, 0), n as usize),
-        vi(word(0x60, 0), word(0x10000, 0), 0x10000, word(n, 0), n as usize),
+        vi(
+            word(0x60, 0),
+            word(0x10000, 0),
+            0x10000,
+            word(n, 0),
+            n as usize,
+        ),
         vi(word(0x60, 0), word(40, 0), 40, word(n - 1, 0), n as usize),
-        vi(word(0x60, 0), word(40, 0), 40, word(n + 1, 0), n as usize + 1),
+        vi(
+            word(0x60, 0),
+            word(40, 0),
+            40,
+            word(n + 1, 0),
+            n as usize + 1,
+        ),
         vi(word(0x60, 0), word(40, 0), 40, word(n, 0), n as usize - 1),
         vi_at(word(0x60, 0), word(40, 0), 40, 1, word(n, 0), n as usize),
         vi(word(0x60, 0), word(40, 0), 40, word(n, 1), n as usize),
@@ -776,7 +1009,13 @@ fn dispatch_checks(w: &mut Worker) {
     for (i, data) in vcases.into_iter().enumerate() {
         let o = w.evm.call_verifier(data);
         if o.output.as_deref() != Some(&bool_word(false)[..]) {
-            fail(w, format!("verifyInternal case {i}: returned {:?}, want false", o.output.map(hex::encode)));
+            fail(
+                w,
+                format!(
+                    "verifyInternal case {i}: returned {:?}, want false",
+                    o.output.map(hex::encode)
+                ),
+            );
         }
     }
 }
@@ -815,13 +1054,20 @@ mod coverage;
 /// kin: ADD/SUB, AND/OR/XOR, SHL/SHR, LT/GT, ...), each run through a short
 /// pass (dispatch checks, 2 keys x 2 signatures x 40 mutants, the chain 33
 /// search). A mutant is killed by any finding or a panic. The survivors are
-/// listed: each is a change the harness can't see, a gap or an equivalent
-/// mutant, to be looked at.
+/// listed, and fail the run: each is a change the harness can't see, a gap
+/// or an equivalent mutant, to be looked at.
 fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let mut rng = ChaCha12Rng::seed_from_u64(o.seed ^ 0x6d75_7461);
-    let kin: &[&[u8]] = &[&[0x01, 0x03], &[0x02, 0x04], &[0x16, 0x17, 0x18], &[0x1b, 0x1c], &[0x10, 0x11], &[0x14, 0x10, 0x11]];
+    let kin: &[&[u8]] = &[
+        &[0x01, 0x03],
+        &[0x02, 0x04],
+        &[0x16, 0x17, 0x18],
+        &[0x1b, 0x1c],
+        &[0x10, 0x11],
+        &[0x14, 0x10, 0x11],
+    ];
     // the control first: the code itself, which must survive
     let mut mutants = vec![("control: the verifier unchanged".to_string(), code.clone())];
     while (mutants.len() as u64) < o.mutation_score + 1 {
@@ -833,7 +1079,11 @@ fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
             let i = pc + 1 + rng.gen_range(0..n);
             let x: u8 = rng.gen_range(1..=255);
             b[i] ^= x;
-            what = format!("pc {pc} {}: immediate byte {} ^= {x:#04x}", code::opname(op), i - pc - 1);
+            what = format!(
+                "pc {pc} {}: immediate byte {} ^= {x:#04x}",
+                code::opname(op),
+                i - pc - 1
+            );
         } else if let Some(k) = kin.iter().find(|k| k.contains(&op)) {
             let others: Vec<u8> = k.iter().copied().filter(|&x| x != op).collect();
             let to = others[rng.gen_range(0..others.len())];
@@ -849,12 +1099,37 @@ fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
         }
     }
     let vectors = {
-        let mut w = Worker::new(&Shared { code: code.clone(), everleaf: everleaf.clone(), circl_bin: o.root.join("tools/bin/pqsign").to_string_lossy().into_owned(), bound: 950_000, strangers: vec![], done: AtomicU64::new(0) });
+        let mut w = Worker::new(&Shared {
+            code: code.clone(),
+            everleaf: everleaf.clone(),
+            circl_bin: o
+                .root
+                .join("tools/bin/pqsign")
+                .to_string_lossy()
+                .into_owned(),
+            bound: 950_000,
+            strangers: vec![],
+            done: AtomicU64::new(0),
+        });
         let v = sign_vectors(&mut w, &o.vectors);
-        assert!(w.tally.findings.is_empty(), "the signers disagree on the vectors");
+        assert!(
+            w.tally.findings.is_empty(),
+            "the signers disagree on the vectors"
+        );
         v
     };
-    let mut sh0 = Shared { code: code.clone(), everleaf, circl_bin: o.root.join("tools/bin/pqsign").to_string_lossy().into_owned(), bound: 950_000, strangers: vec![], done: AtomicU64::new(0) };
+    let mut sh0 = Shared {
+        code: code.clone(),
+        everleaf,
+        circl_bin: o
+            .root
+            .join("tools/bin/pqsign")
+            .to_string_lossy()
+            .into_owned(),
+        bound: 950_000,
+        strangers: vec![],
+        done: AtomicU64::new(0),
+    };
     for _ in 0..2 {
         let k = Key::new(std::array::from_fn(|_| rng.r#gen()));
         let hash: [u8; 32] = rng.r#gen();
@@ -866,44 +1141,71 @@ fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
     let mut kills = std::collections::BTreeMap::<String, u64>::new();
     let mut alive: Vec<usize> = (0..mutants.len()).collect();
     for (round, keys, sigs, muts) in [(1, 2u64, 2usize, 40usize), (2, 8, 3, 100)] {
-        let sopts = Opts { keys: u64::MAX, sigs_per_key: sigs, mutants: muts, everleaf_every: 1_000_000, internal_every: 3, cross_sign_every: 1_000_000, ..opts() };
+        let sopts = Opts {
+            keys: u64::MAX,
+            sigs_per_key: sigs,
+            mutants: muts,
+            everleaf_every: 1_000_000,
+            internal_every: 3,
+            cross_sign_every: 1_000_000,
+            ..opts()
+        };
         let next = AtomicU64::new(0);
         let survivors = std::sync::Mutex::new(Vec::new());
         let round_kills = std::sync::Mutex::new(std::collections::BTreeMap::<String, u64>::new());
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         std::thread::scope(|s| {
             for _ in 0..threads {
-                s.spawn(|| loop {
-                    let j = next.fetch_add(1, Ordering::Relaxed) as usize;
-                    if j >= alive.len() {
-                        break;
-                    }
-                    let m = alive[j];
-                    let c = &mutants[m].1;
-                    let sh = Shared { code: c.clone(), everleaf: sh0.everleaf.clone(), circl_bin: sh0.circl_bin.clone(), bound: 950_000, strangers: sh0.strangers.clone(), done: AtomicU64::new(0) };
-                    let by = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut w = Worker::new(&sh);
-                        w.quiet = true;
-                        dispatch_checks(&mut w);
-                        let mut vrng = ChaCha12Rng::seed_from_u64(5);
-                        run_vectors(&mut w, &vectors, &mut vrng);
-                        for i in 0..keys {
-                            // the same keys and signatures for every mutant
-                            if !w.tally.findings.is_empty() {
-                                break;
-                            }
-                            w.key(i * 7 + 1, &sopts, &sh);
+                s.spawn(|| {
+                    loop {
+                        let j = next.fetch_add(1, Ordering::Relaxed) as usize;
+                        if j >= alive.len() {
+                            break;
                         }
-                        w.tally.findings.first().map(|f| {
-                            // the kind of finding, without its numbers
-                            let k: String = f.what.chars().take_while(|c| *c != ':' && !c.is_ascii_digit()).collect();
-                            format!("{} ({})", k.trim(), f.family)
-                        })
-                    }))
-                    .unwrap_or_else(|_| Some("panic (the harness's own asserts)".into()));
-                    match by {
-                        Some(k) => *round_kills.lock().unwrap().entry(format!("round {round}: {k}")).or_default() += 1,
-                        None => survivors.lock().unwrap().push(m),
+                        let m = alive[j];
+                        let c = &mutants[m].1;
+                        let sh = Shared {
+                            code: c.clone(),
+                            everleaf: sh0.everleaf.clone(),
+                            circl_bin: sh0.circl_bin.clone(),
+                            bound: 950_000,
+                            strangers: sh0.strangers.clone(),
+                            done: AtomicU64::new(0),
+                        };
+                        let by = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let mut w = Worker::new(&sh);
+                            w.quiet = true;
+                            dispatch_checks(&mut w);
+                            let mut vrng = ChaCha12Rng::seed_from_u64(5);
+                            run_vectors(&mut w, &vectors, &mut vrng);
+                            for i in 0..keys {
+                                // the same keys and signatures for every mutant
+                                if !w.tally.findings.is_empty() {
+                                    break;
+                                }
+                                w.key(i * 7 + 1, &sopts, &sh);
+                            }
+                            w.tally.findings.first().map(|f| {
+                                // the kind of finding, without its numbers
+                                let k: String = f
+                                    .what
+                                    .chars()
+                                    .take_while(|c| *c != ':' && !c.is_ascii_digit())
+                                    .collect();
+                                format!("{} ({})", k.trim(), f.family)
+                            })
+                        }))
+                        .unwrap_or_else(|_| Some("panic (the harness's own asserts)".into()));
+                        match by {
+                            Some(k) => {
+                                *round_kills
+                                    .lock()
+                                    .unwrap()
+                                    .entry(format!("round {round}: {k}"))
+                                    .or_default() += 1
+                            }
+                            None => survivors.lock().unwrap().push(m),
+                        }
                     }
                 });
             }
@@ -912,21 +1214,34 @@ fn mutation_score(o: &Opts, code: &Arc<Code>, everleaf: Vec<u8>) {
         alive = survivors.into_inner().unwrap();
         alive.sort();
         if round == 1 && !alive.contains(&0) {
-            println!("the unchanged verifier was \"killed\": the pass gives false findings; no score");
+            println!(
+                "the unchanged verifier was \"killed\": the pass gives false findings; no score"
+            );
             std::process::exit(1);
         }
         alive.retain(|&m| m != 0 || round == 1);
     }
     std::panic::set_hook(hook);
-    let survivors: Vec<&String> = alive.iter().filter(|&&m| m != 0).map(|&m| &mutants[m].0).collect();
+    let survivors: Vec<&String> = alive
+        .iter()
+        .filter(|&&m| m != 0)
+        .map(|&m| &mutants[m].0)
+        .collect();
     let n = mutants.len() - 1;
-    println!("mutants: {n}, killed: {}, survived: {}", n - survivors.len(), survivors.len());
+    println!(
+        "mutants: {n}, killed: {}, survived: {}",
+        n - survivors.len(),
+        survivors.len()
+    );
     println!("first finding that killed each:");
     for (k, v) in kills {
         println!("  {v:5}  {k}");
     }
     for s in &survivors {
         println!("  survived: {s}");
+    }
+    if !survivors.is_empty() {
+        std::process::exit(1);
     }
 }
 
@@ -944,12 +1259,27 @@ fn gas_sweep(o: &Opts, code: &Arc<Code>, everleaf: &[u8]) {
         let sig = refs::rc_sign(&key, &hash, &ctx, &rng.r#gen());
         let mut k = key.pk.to_vec();
         k.extend_from_slice(&ctx);
-        inputs.push((format!("valid, {}-byte context", ctx.len()), evm::VERIFIER, code::verify_call(&k, &hash, &sig), answer_word(MAGIC).try_into().unwrap()));
+        inputs.push((
+            format!("valid, {}-byte context", ctx.len()),
+            evm::VERIFIER,
+            code::verify_call(&k, &hash, &sig),
+            answer_word(MAGIC).try_into().unwrap(),
+        ));
         if ctx.len() == 255 {
             let mut bad = sig.clone();
             bad[5000] ^= 1;
-            inputs.push(("refused, 255-byte context".into(), evm::VERIFIER, code::verify_call(&k, &hash, &bad), answer_word(INVALID).try_into().unwrap()));
-            inputs.push(("forced worst case, 255-byte context".into(), evm::WORST, code::verify_call(&k, &hash, &sig), answer_word(INVALID).try_into().unwrap()));
+            inputs.push((
+                "refused, 255-byte context".into(),
+                evm::VERIFIER,
+                code::verify_call(&k, &hash, &bad),
+                answer_word(INVALID).try_into().unwrap(),
+            ));
+            inputs.push((
+                "forced worst case, 255-byte context".into(),
+                evm::WORST,
+                code::verify_call(&k, &hash, &sig),
+                answer_word(INVALID).try_into().unwrap(),
+            ));
         }
     }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
@@ -982,7 +1312,11 @@ fn gas_sweep(o: &Opts, code: &Arc<Code>, everleaf: &[u8]) {
         );
         if !wrong.is_empty() || early > 0 || !late.is_empty() {
             bad = true;
-            println!("  wrong at {:?}, failing at or above at {:?}", &wrong[..wrong.len().min(10)], &late[..late.len().min(10)]);
+            println!(
+                "  wrong at {:?}, failing at or above at {:?}",
+                &wrong[..wrong.len().min(10)],
+                &late[..late.len().min(10)]
+            );
         }
     }
     if bad {
@@ -1007,7 +1341,10 @@ struct SignedVector {
 /// same bytes (a finding on `w` if not).
 fn sign_vectors(w: &mut Worker, path: &Path) -> Vec<SignedVector> {
     let Ok(text) = std::fs::read_to_string(path) else {
-        eprintln!("no {} (make it with --grind-valid): chain 33's rare digits go unchecked for accepted signatures", path.display());
+        eprintln!(
+            "no {} (make it with --grind-valid): chain 33's rare digits go unchecked for accepted signatures",
+            path.display()
+        );
         return vec![];
     };
     let vectors: Vec<grind::Vector> = serde_json::from_str(&text).expect("vectors");
@@ -1019,14 +1356,33 @@ fn sign_vectors(w: &mut Worker, path: &Path) -> Vec<SignedVector> {
         let hash: [u8; 32] = un(&v.digest).try_into().unwrap();
         let rand: [u8; 16] = un(&v.opt_rand).try_into().unwrap();
         let sig = refs::rc_sign(&key, &hash, &ctx, &rand);
-        let same = sig == refs::ossl_sign(&key, &hash, &ctx, &rand) && sig == w.circl.sign(&key.seed, &hash, &ctx, &rand);
+        let same = sig == refs::ossl_sign(&key, &hash, &ctx, &rand)
+            && sig == w.circl.sign(&key.seed, &hash, &ctx, &rand);
         let mut vkey = key.pk.to_vec();
         vkey.extend_from_slice(&ctx);
-        let case = Case { family: "valid_vector", key: vkey, hash, sig };
+        let case = Case {
+            family: "valid_vector",
+            key: vkey,
+            hash,
+            sig,
+        };
         if !same {
-            w.finding(format!("signers disagree on vector {}", v.note), &case, String::new(), vec![], 0);
+            w.finding(
+                format!("signers disagree on vector {}", v.note),
+                &case,
+                String::new(),
+                vec![],
+                0,
+            );
         }
-        out.push(SignedVector { note: v.note.clone(), case, ctx, pk: key.pk, chain33: v.chain33, zero_tail: v.zero_tail });
+        out.push(SignedVector {
+            note: v.note.clone(),
+            case,
+            ctx,
+            pk: key.pk,
+            chain33: v.chain33,
+            zero_tail: v.zero_tail,
+        });
     }
     eprintln!("{} vectors from {}", out.len(), path.display());
     out
@@ -1039,19 +1395,39 @@ fn run_vectors(w: &mut Worker, vectors: &[SignedVector], rng: &mut impl Rng) {
         let case = &v.case;
         let d = fips205::layer0_digits(&v.pk, &v.ctx, &case.hash, &case.sig)[33];
         if v.chain33.is_some_and(|want| d != want) {
-            w.finding(format!("vector {}: chain 33 digit {d}", v.note), case, String::new(), vec![], 0);
+            w.finding(
+                format!("vector {}: chain 33 digit {d}", v.note),
+                case,
+                String::new(),
+                vec![],
+                0,
+            );
         }
         w.run(case, Some(true), rng);
         if v.zero_tail {
             // the calldata cut just before the signature's last byte, a 0:
             // refused, by verify and verifyInternal
             let sig = &case.sig;
-            assert_eq!(sig[sig.len() - 1], 0, "vector {}: the signature doesn't end in 0", v.note);
+            assert_eq!(
+                sig[sig.len() - 1],
+                0,
+                "vector {}: the signature doesn't end in 0",
+                v.note
+            );
             let mut c = code::verify_call(&case.key, &case.hash, sig);
             c.truncate(c.len() - 16 - 1);
             let o = w.evm.call_verifier(c);
             if o.output.as_deref() != Some(&answer_word(INVALID)[..]) {
-                w.finding(format!("verify read the signature past the calldata's end: {:?}", o.output.map(hex::encode)), case, String::new(), vec![], 0);
+                w.finding(
+                    format!(
+                        "verify read the signature past the calldata's end: {:?}",
+                        o.output.map(hex::encode)
+                    ),
+                    case,
+                    String::new(),
+                    vec![],
+                    0,
+                );
             }
             let mut m = vec![0u8, v.ctx.len() as u8];
             m.extend_from_slice(&v.ctx);
@@ -1060,7 +1436,16 @@ fn run_vectors(w: &mut Worker, vectors: &[SignedVector], rng: &mut impl Rng) {
             c.truncate(c.len() - 16 - 1);
             let o = w.evm.call_verifier(c);
             if o.output.as_deref() != Some(&[0u8; 32][..]) {
-                w.finding(format!("verifyInternal read the signature past the calldata's end: {:?}", o.output.map(hex::encode)), case, String::new(), vec![], 0);
+                w.finding(
+                    format!(
+                        "verifyInternal read the signature past the calldata's end: {:?}",
+                        o.output.map(hex::encode)
+                    ),
+                    case,
+                    String::new(),
+                    vec![],
+                    0,
+                );
             }
             w.evm.tracer().entries.clear();
         }
@@ -1071,7 +1456,10 @@ fn main() {
     let o = opts();
     if let Some(out) = &o.grind_zero_tail {
         // only the zero-tail vector, replacing any in the file
-        let mut v: Vec<grind::Vector> = std::fs::read_to_string(out).ok().map(|t| serde_json::from_str(&t).expect("vectors")).unwrap_or_default();
+        let mut v: Vec<grind::Vector> = std::fs::read_to_string(out)
+            .ok()
+            .map(|t| serde_json::from_str(&t).expect("vectors"))
+            .unwrap_or_default();
         v.retain(|x| !x.zero_tail);
         eprintln!("searching for a valid signature ending in a zero byte");
         v.push(grind::zero_tail(o.seed));
@@ -1094,7 +1482,9 @@ fn main() {
     INTERNAL_EVERY.store(o.internal_every, Ordering::Relaxed);
     let code = Arc::new(Code::load(&o.root));
     let everleaf = code::everleaf(&o.root);
-    evm::WORST_CODE.set(evm::Evm::runtime_of(&code::worst_creation(&o.root))).unwrap();
+    evm::WORST_CODE
+        .set(evm::Evm::runtime_of(&code::worst_creation(&o.root)))
+        .unwrap();
     if o.gas_sweep {
         gas_sweep(&o, &code, &everleaf);
         return;
@@ -1103,15 +1493,29 @@ fn main() {
         mutation_score(&o, &code, everleaf);
         return;
     }
-    let circl_bin = o.root.join("tools/bin/pqsign").to_string_lossy().into_owned();
-    eprintln!("references: RustCrypto slh-dsa, {}, circl (pqsign serve), Everleaf (in revm)", refs::ossl_version());
+    let circl_bin = o
+        .root
+        .join("tools/bin/pqsign")
+        .to_string_lossy()
+        .into_owned();
+    eprintln!(
+        "references: RustCrypto slh-dsa, {}, circl (pqsign serve), Everleaf (in revm)",
+        refs::ossl_version()
+    );
     eprintln!(
         "verifier: {} bytes, {} instructions, 35 chain blocks found; pinned hash matches",
         code.bytes.len(),
         code.instructions.len()
     );
 
-    let mut sh = Shared { code, everleaf, circl_bin, bound: 0, strangers: vec![], done: AtomicU64::new(0) };
+    let mut sh = Shared {
+        code,
+        everleaf,
+        circl_bin,
+        bound: 0,
+        strangers: vec![],
+        done: AtomicU64::new(0),
+    };
     let t0 = Instant::now();
 
     // the fixed checks, and a few signatures by keys of their own for the
@@ -1135,7 +1539,10 @@ fn main() {
         vkey.extend_from_slice(&ctx);
         sh.strangers.push((vkey, hash, sig));
     }
-    eprintln!("VERIFY_GAS_BOUND = {bound}; {} keys x {} signatures x (1 + {} mutants)", o.keys, o.sigs_per_key, o.mutants);
+    eprintln!(
+        "VERIFY_GAS_BOUND = {bound}; {} keys x {} signatures x (1 + {} mutants)",
+        o.keys, o.sigs_per_key, o.mutants
+    );
     let vectors = sign_vectors(&mut first, &o.vectors);
     run_vectors(&mut first, &vectors, &mut rng);
     let first_tally = first.drain();
@@ -1164,7 +1571,10 @@ fn main() {
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().expect("worker panicked")).fold(first_tally, Tally::merge)
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("worker panicked"))
+            .fold(first_tally, Tally::merge)
     });
     let secs = t0.elapsed().as_secs_f64();
 
@@ -1204,7 +1614,10 @@ fn main() {
 
     report.coverage.print();
     println!();
-    println!("cases: {n_cases} in {secs:.0} s ({:.0}/s)", n_cases as f64 / secs);
+    println!(
+        "cases: {n_cases} in {secs:.0} s ({:.0}/s)",
+        n_cases as f64 / secs
+    );
     println!(
         "gas used: most for an accepted signature {}, for any input {}, VERIFY_GAS_BOUND {bound}",
         tally.max_gas_valid, tally.max_gas_any
@@ -1232,12 +1645,19 @@ fn main() {
     // the raw calls must reach acceptance by verify and verifyInternal, laid
     // out leniently, and every entry point
     if o.raw > 0 {
-        for (f, need_acc) in [("raw_verify/verify", true), ("raw_internal/verifyInternal", true),
-            ("raw_valid_key/validKey", false), ("raw_gas_bound/gas_bound", false), ("raw_selector/unknown", false)]
-        {
+        for (f, need_acc) in [
+            ("raw_verify/verify", true),
+            ("raw_internal/verifyInternal", true),
+            ("raw_valid_key/validKey", false),
+            ("raw_gas_bound/gas_bound", false),
+            ("raw_selector/unknown", false),
+        ] {
             match tally.families.get(f) {
                 Some(v) if !need_acc || v[1] > 0 => {}
-                _ => short.push(format!("raw calls: {f} never {}", if need_acc { "accepted" } else { "ran" })),
+                _ => short.push(format!(
+                    "raw calls: {f} never {}",
+                    if need_acc { "accepted" } else { "ran" }
+                )),
             }
         }
     }
@@ -1253,7 +1673,11 @@ fn main() {
     if tally.findings.is_empty() {
         println!("findings: none");
     } else {
-        println!("findings: {} (in {})", tally.findings.len(), o.findings_dir.display());
+        println!(
+            "findings: {} (in {})",
+            tally.findings.len(),
+            o.findings_dir.display()
+        );
         std::process::exit(1);
     }
     if o.require_coverage && !short.is_empty() {

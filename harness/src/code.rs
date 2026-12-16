@@ -39,19 +39,52 @@ pub struct Code {
 }
 
 fn push_len(op: u8) -> usize {
-    if (0x60..=0x7f).contains(&op) { (op - 0x5f) as usize } else { 0 }
+    if (0x60..=0x7f).contains(&op) {
+        (op - 0x5f) as usize
+    } else {
+        0
+    }
 }
 
 pub fn opname(op: u8) -> String {
     let s = match op {
-        0x00 => "STOP", 0x01 => "ADD", 0x02 => "MUL", 0x03 => "SUB", 0x04 => "DIV", 0x06 => "MOD",
-        0x10 => "LT", 0x11 => "GT", 0x14 => "EQ", 0x15 => "ISZERO", 0x16 => "AND", 0x17 => "OR",
-        0x18 => "XOR", 0x19 => "NOT", 0x1a => "BYTE", 0x1b => "SHL", 0x1c => "SHR",
-        0x30 => "ADDRESS", 0x34 => "CALLVALUE", 0x35 => "CALLDATALOAD", 0x36 => "CALLDATASIZE",
-        0x37 => "CALLDATACOPY", 0x3d => "RETURNDATASIZE", 0x3e => "RETURNDATACOPY",
-        0x50 => "POP", 0x51 => "MLOAD", 0x52 => "MSTORE", 0x53 => "MSTORE8", 0x56 => "JUMP",
-        0x57 => "JUMPI", 0x58 => "PC", 0x5a => "GAS", 0x5b => "JUMPDEST",
-        0xf3 => "RETURN", 0xfa => "STATICCALL", 0xfd => "REVERT", 0xfe => "INVALID",
+        0x00 => "STOP",
+        0x01 => "ADD",
+        0x02 => "MUL",
+        0x03 => "SUB",
+        0x04 => "DIV",
+        0x06 => "MOD",
+        0x10 => "LT",
+        0x11 => "GT",
+        0x14 => "EQ",
+        0x15 => "ISZERO",
+        0x16 => "AND",
+        0x17 => "OR",
+        0x18 => "XOR",
+        0x19 => "NOT",
+        0x1a => "BYTE",
+        0x1b => "SHL",
+        0x1c => "SHR",
+        0x30 => "ADDRESS",
+        0x34 => "CALLVALUE",
+        0x35 => "CALLDATALOAD",
+        0x36 => "CALLDATASIZE",
+        0x37 => "CALLDATACOPY",
+        0x3d => "RETURNDATASIZE",
+        0x3e => "RETURNDATACOPY",
+        0x50 => "POP",
+        0x51 => "MLOAD",
+        0x52 => "MSTORE",
+        0x53 => "MSTORE8",
+        0x56 => "JUMP",
+        0x57 => "JUMPI",
+        0x58 => "PC",
+        0x5a => "GAS",
+        0x5b => "JUMPDEST",
+        0xf3 => "RETURN",
+        0xfa => "STATICCALL",
+        0xfd => "REVERT",
+        0xfe => "INVALID",
         0x60..=0x7f => return format!("PUSH{}", op - 0x5f),
         0x80..=0x8f => return format!("DUP{}", op - 0x7f),
         0x90..=0x9f => return format!("SWAP{}", op - 0x8f),
@@ -64,10 +97,14 @@ impl Code {
     /// Loads the deployed code from the forge artifact and checks it is the
     /// build test/Verifier.t.sol pins.
     pub fn load(root: &Path) -> Code {
-        let bytes = deployed(&root.join("out/SlhDsaSha2_128sVerifier.yul/SlhDsaSha2_128sVerifier.json"));
+        let bytes =
+            deployed(&root.join("out/SlhDsaSha2_128sVerifier.yul/SlhDsaSha2_128sVerifier.json"));
         let pinned = pinned_hash(&root.join("test/Verifier.t.sol"));
         let have = hex::encode(keccak(&bytes));
-        assert_eq!(have, pinned, "out/ isn't the pinned build (forge build first; the hash is test_BuildPinned's)");
+        assert_eq!(
+            have, pinned,
+            "out/ isn't the pinned build (forge build first; the hash is test_BuildPinned's)"
+        );
         Code::analyse(bytes)
     }
 
@@ -84,18 +121,40 @@ impl Code {
             let at = |i: usize| bytes.get(pc + i).copied();
             // PC ADD JUMP JUMPDEST PUSH1 0x57 MLOAD PUSH2 tp
             if [at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7)]
-                == [Some(0x58), Some(0x01), Some(0x56), Some(0x5b), Some(0x60), Some(0x57), Some(0x51), Some(0x61)]
+                == [
+                    Some(0x58),
+                    Some(0x01),
+                    Some(0x56),
+                    Some(0x5b),
+                    Some(0x60),
+                    Some(0x57),
+                    Some(0x51),
+                    Some(0x61),
+                ]
             {
                 let tp = ((at(8).unwrap() as usize) << 8) | at(9).unwrap() as usize;
-                assert!(tp >= 0xd6 && (tp - 0xd6) % 16 == 0, "chain block at {pc} with T slot {tp:#x}");
+                assert!(
+                    tp >= 0xd6 && (tp - 0xd6) % 16 == 0,
+                    "chain block at {pc} with T slot {tp:#x}"
+                );
                 let c = ((tp - 0xd6) / 16) as u8;
                 assert!(c < 35 && c != 32, "chain block at {pc} for chain {c}");
-                assert!(chain_jumps.insert(pc + 2, (c, ChainKind::Regular { start: pc })).is_none());
+                assert!(
+                    chain_jumps
+                        .insert(pc + 2, (c, ChainKind::Regular { start: pc }))
+                        .is_none()
+                );
                 chain_block_pcs[pc..pc + 261].fill(true);
             }
             // PC PUSH1 20 ADD JUMPI
-            if [at(0), at(1), at(2), at(3), at(4)] == [Some(0x58), Some(0x60), Some(20), Some(0x01), Some(0x57)] {
-                assert!(chain_jumps.insert(pc + 4, (32, ChainKind::Checksum)).is_none());
+            if [at(0), at(1), at(2), at(3), at(4)]
+                == [Some(0x58), Some(0x60), Some(20), Some(0x01), Some(0x57)]
+            {
+                assert!(
+                    chain_jumps
+                        .insert(pc + 4, (32, ChainKind::Checksum))
+                        .is_none()
+                );
                 // 5 bytes, then 15 steps: h = 0 15 bytes, h = 1 16 (its
                 // JUMPDEST), h = 2..13 15 each, h = 14 16 (PUSH2 tp), as
                 // check_chains.py's chain32 assembles them: 232 in all,
@@ -106,19 +165,31 @@ impl Code {
         }
         let mut chains: Vec<u8> = chain_jumps.values().map(|v| v.0).collect();
         chains.sort();
-        assert_eq!(chains, (0..35).collect::<Vec<u8>>(), "expected the 35 chain blocks of the template, once each");
-        Code { bytes, instructions, chain_jumps, chain_block_pcs }
+        assert_eq!(
+            chains,
+            (0..35).collect::<Vec<u8>>(),
+            "expected the 35 chain blocks of the template, once each"
+        );
+        Code {
+            bytes,
+            instructions,
+            chain_jumps,
+            chain_block_pcs,
+        }
     }
 }
 
 fn artifact(path: &Path) -> serde_json::Value {
-    let s = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e} (forge build first)", path.display()));
+    let s = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("{}: {e} (forge build first)", path.display()));
     serde_json::from_str(&s).unwrap()
 }
 
 pub fn deployed(path: &Path) -> Vec<u8> {
     let j = artifact(path);
-    let s = j["deployedBytecode"]["object"].as_str().expect("deployedBytecode.object");
+    let s = j["deployedBytecode"]["object"]
+        .as_str()
+        .expect("deployedBytecode.object");
     hex::decode(s.trim_start_matches("0x")).unwrap()
 }
 
@@ -128,7 +199,10 @@ pub fn everleaf(root: &Path) -> Vec<u8> {
     let path = root.join("out/Verifier.t.sol/EverleafVerifier.json");
     let j = artifact(&path);
     let imm = &j["deployedBytecode"]["immutableReferences"];
-    assert!(imm.is_null() || imm.as_object().is_some_and(|o| o.is_empty()), "EverleafVerifier has immutables");
+    assert!(
+        imm.is_null() || imm.as_object().is_some_and(|o| o.is_empty()),
+        "EverleafVerifier has immutables"
+    );
     deployed(&path)
 }
 
@@ -142,7 +216,9 @@ pub fn worst_creation(root: &Path) -> Vec<u8> {
 
 fn pinned_hash(test: &Path) -> String {
     let s = std::fs::read_to_string(test).unwrap();
-    let i = s.find("keccak256(address(slh).code),").expect("test_BuildPinned's hash");
+    let i = s
+        .find("keccak256(address(slh).code),")
+        .expect("test_BuildPinned's hash");
     let rest = &s[i..];
     let j = rest.find("0x").unwrap();
     rest[j + 2..j + 66].to_string()
@@ -217,7 +293,15 @@ fn big(n: usize, high: u8) -> [u8; 32] {
 
 /// verify's arguments laid out at `k_at` and `s_at` (from the end of the
 /// selector) in `total` bytes of `fill`, the head pointing at them.
-fn layout(key: &[u8], hash: &[u8; 32], sig: &[u8], k_at: usize, s_at: usize, total: usize, fill: &mut impl FnMut() -> u8) -> Vec<u8> {
+fn layout(
+    key: &[u8],
+    hash: &[u8; 32],
+    sig: &[u8],
+    k_at: usize,
+    s_at: usize,
+    total: usize,
+    fill: &mut impl FnMut() -> u8,
+) -> Vec<u8> {
     let mut args: Vec<u8> = (0..total).map(|_| fill()).collect();
     put_word(&mut args, 0, &word(k_at));
     args[32..64].copy_from_slice(hash);
@@ -245,7 +329,12 @@ pub const ENCODINGS: &[&str] = &[
 ];
 
 /// verify's call for these arguments, encoded otherwise than strictly.
-pub fn verify_call_variant(rng: &mut impl rand::Rng, key: &[u8], hash: &[u8; 32], sig: &[u8]) -> (&'static str, Vec<u8>, Expect) {
+pub fn verify_call_variant(
+    rng: &mut impl rand::Rng,
+    key: &[u8],
+    hash: &[u8; 32],
+    sig: &[u8],
+) -> (&'static str, Vec<u8>, Expect) {
     use rand::{Rng, SeedableRng};
     let name = ENCODINGS[rng.gen_range(0..ENCODINGS.len())];
     // the junk bytes from a generator of their own, seeded from rng, so a
@@ -263,19 +352,31 @@ pub fn verify_call_variant(rng: &mut impl rand::Rng, key: &[u8], hash: &[u8; 32]
             let k_at = 96 + g(70);
             let s_at = k_at + 32 + k + g(70);
             let total = s_at + 32 + s + g(70);
-            (name, layout(key, hash, sig, k_at, s_at, total, &mut fill), Expect::Same)
+            (
+                name,
+                layout(key, hash, sig, k_at, s_at, total, &mut fill),
+                Expect::Same,
+            )
         }
         // the signature first
         "enc_reordered" => {
             let s_at = 96 + g(40);
             let k_at = s_at + 32 + s + g(40);
             let total = k_at + 32 + k;
-            (name, layout(key, hash, sig, k_at, s_at, total, &mut fill), Expect::Same)
+            (
+                name,
+                layout(key, hash, sig, k_at, s_at, total, &mut fill),
+                Expect::Same,
+            )
         }
         // the canonical offsets, with junk in the padding and after the end
         "enc_dirty_tail" => {
             let total = s_canon + 32 + s + 1 + g(100);
-            (name, layout(key, hash, sig, k_canon, s_canon, total, &mut fill), Expect::Same)
+            (
+                name,
+                layout(key, hash, sig, k_canon, s_canon, total, &mut fill),
+                Expect::Same,
+            )
         }
         "enc_key_offset_high" => {
             let mut c = canon;
@@ -298,7 +399,11 @@ pub fn verify_call_variant(rng: &mut impl rand::Rng, key: &[u8], hash: &[u8; 32]
         "enc_sig_length_off" => {
             let mut c = canon;
             let at = 4 + s_canon;
-            let n = if g(2) == 0 { s.wrapping_sub(1 + g(16)) } else { s + 1 + g(16) };
+            let n = if g(2) == 0 {
+                s.wrapping_sub(1 + g(16))
+            } else {
+                s + 1 + g(16)
+            };
             c[at..at + 32].copy_from_slice(&word(n));
             c.resize(c.len() + 64, 0);
             (name, c, Expect::Invalid)
@@ -316,7 +421,11 @@ pub fn verify_call_variant(rng: &mut impl rand::Rng, key: &[u8], hash: &[u8; 32]
             let k_at = s_at + 32 + s;
             let mut c = layout(key, hash, sig, k_at, s_at, k_at + 32 + k, &mut fill);
             let zeros = key.iter().rev().take_while(|&&b| b == 0).count().min(k);
-            let cut = if zeros > 0 && g(2) == 0 { 1 + g(zeros) } else { 1 + g(k.clamp(1, 32)) };
+            let cut = if zeros > 0 && g(2) == 0 {
+                1 + g(zeros)
+            } else {
+                1 + g(k.clamp(1, 32))
+            };
             c.truncate(c.len() - cut);
             (name, c, Expect::Invalid)
         }
@@ -342,17 +451,41 @@ mod tests {
     #[test]
     fn calldata_matches_cast() {
         let cast = |args: &[&str]| {
-            let o = std::process::Command::new("cast").arg("calldata").args(args).output().expect("cast (Foundry)");
+            let o = std::process::Command::new("cast")
+                .arg("calldata")
+                .args(args)
+                .output()
+                .expect("cast (Foundry)");
             String::from_utf8(o.stdout).unwrap().trim().to_string()
         };
         let h = |b: &[u8]| format!("0x{}", hex::encode(b));
-        for (k, s) in [(51usize, 40usize), (32, 7856), (287, 7856), (0, 0), (64, 33)] {
+        for (k, s) in [
+            (51usize, 40usize),
+            (32, 7856),
+            (287, 7856),
+            (0, 0),
+            (64, 33),
+        ] {
             let key = vec![0x11u8; k];
             let sig = vec![0x33u8; s];
             let hash = [0x22u8; 32];
-            assert_eq!(h(&verify_call(&key, &hash, &sig)), cast(&["verify(bytes,bytes32,bytes)", &h(&key), &h(&hash), &h(&sig)]));
-            assert_eq!(h(&verify_internal_call(&hash, &key, &sig)), cast(&["verifyInternal(bytes32,bytes,bytes)", &h(&hash), &h(&key), &h(&sig)]));
-            assert_eq!(h(&valid_key_call(&key)), cast(&["validKey(bytes)", &h(&key)]));
+            assert_eq!(
+                h(&verify_call(&key, &hash, &sig)),
+                cast(&["verify(bytes,bytes32,bytes)", &h(&key), &h(&hash), &h(&sig)])
+            );
+            assert_eq!(
+                h(&verify_internal_call(&hash, &key, &sig)),
+                cast(&[
+                    "verifyInternal(bytes32,bytes,bytes)",
+                    &h(&hash),
+                    &h(&key),
+                    &h(&sig)
+                ])
+            );
+            assert_eq!(
+                h(&valid_key_call(&key)),
+                cast(&["validKey(bytes)", &h(&key)])
+            );
         }
         assert_eq!(h(&gas_bound_call()), cast(&["VERIFY_GAS_BOUND()"]));
     }

@@ -53,13 +53,25 @@ pub struct Checked {
     pub problems: Vec<String>,
 }
 
-pub fn check(evm: &mut Evm, target: Address, data: &[u8], want: &[u8; 32], bound: u64, rng: &mut impl Rng) -> Checked {
+pub fn check(
+    evm: &mut Evm,
+    target: Address,
+    data: &[u8],
+    want: &[u8; 32],
+    bound: u64,
+    rng: &mut impl Rng,
+) -> Checked {
     let mut problems = Vec::new();
     let Some(need) = need(evm, target, data, want) else {
-        return Checked { need: 0, problems: vec![format!("never answers right, even with {HI} gas")] };
+        return Checked {
+            need: 0,
+            problems: vec![format!("never answers right, even with {HI} gas")],
+        };
     };
     if need > bound {
-        problems.push(format!("needs {need} gas forwarded, over VERIFY_GAS_BOUND {bound}"));
+        problems.push(format!(
+            "needs {need} gas forwarded, over VERIFY_GAS_BOUND {bound}"
+        ));
     }
     let at_bound = evm.call_with_gas(target, bound, data);
     if !right(&at_bound, want) {
@@ -70,7 +82,11 @@ pub fn check(evm: &mut Evm, target: Address, data: &[u8], want: &[u8; 32], bound
     for g in below {
         let t = evm.call_with_gas(target, g, data);
         if t.success && !right(&t, want) {
-            problems.push(format!("{g} gas forwarded answered {:?} ({} bytes), not the answer", hex::encode(t.word), t.returned));
+            problems.push(format!(
+                "{g} gas forwarded answered {:?} ({} bytes), not the answer",
+                hex::encode(t.word),
+                t.returned
+            ));
         } else if t.success {
             problems.push(format!("{g} gas forwarded answered right, below the least found ({need}): gas-dependent success"));
         }
@@ -80,7 +96,12 @@ pub fn check(evm: &mut Evm, target: Address, data: &[u8], want: &[u8; 32], bound
 
 /// need for the worst-case copy at the context lengths `lens`, the copy
 /// refusing every signature: (need by length, problems).
-pub fn worst_case(evm: &mut Evm, bound: u64, rng: &mut impl Rng, lens: std::ops::Range<usize>) -> (Vec<u64>, Vec<String>) {
+pub fn worst_case(
+    evm: &mut Evm,
+    bound: u64,
+    rng: &mut impl Rng,
+    lens: std::ops::Range<usize>,
+) -> (Vec<u64>, Vec<String>) {
     let invalid = {
         let mut w = [0u8; 32];
         w[..4].copy_from_slice(&[0xff; 4]);
@@ -93,7 +114,11 @@ pub fn worst_case(evm: &mut Evm, bound: u64, rng: &mut impl Rng, lens: std::ops:
         let key: Vec<u8> = (0..32 + len).map(|i| (i * 31 + 7) as u8).collect();
         let data = crate::code::verify_call(&key, &[0x11; 32], &sig);
         let c = check(evm, crate::evm::WORST, &data, &invalid, bound, rng);
-        problems.extend(c.problems.into_iter().map(|p| format!("worst case, context of {len} bytes: {p}")));
+        problems.extend(
+            c.problems
+                .into_iter()
+                .map(|p| format!("worst case, context of {len} bytes: {p}")),
+        );
         needs.push(c.need);
     }
     (needs, problems)
@@ -101,7 +126,14 @@ pub fn worst_case(evm: &mut Evm, bound: u64, rng: &mut impl Rng, lens: std::ops:
 
 /// Every amount in `from..to`: (amounts that answered wrong, amounts below
 /// `need` that answered right, amounts at or over `need` that failed).
-pub fn sweep(evm: &mut Evm, target: Address, data: &[u8], want: &[u8; 32], need: u64, range: std::ops::Range<u64>) -> (Vec<u64>, u64, Vec<u64>) {
+pub fn sweep(
+    evm: &mut Evm,
+    target: Address,
+    data: &[u8],
+    want: &[u8; 32],
+    need: u64,
+    range: std::ops::Range<u64>,
+) -> (Vec<u64>, u64, Vec<u64>) {
     let (mut wrong, mut early, mut late) = (Vec::new(), 0, Vec::new());
     for g in range {
         let t = evm.call_with_gas(target, g, data);

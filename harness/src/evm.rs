@@ -5,9 +5,9 @@
 
 use revm::{
     Context, ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext,
-    handler::MainnetEvm,
     context::{TxEnv, result::ExecutionResult},
     database::{CacheDB, EmptyDB},
+    handler::MainnetEvm,
     interpreter::{
         CallInputs, CallOutcome, Interpreter,
         interpreter_types::{InputsTr, Jumps},
@@ -126,7 +126,9 @@ impl Inspector<Ctx> for Tracer {
                     let off: u64 = off.try_into().unwrap_or(u64::MAX);
                     match off {
                         3 => Some(15),
-                        o if o >= 19 && (o - 19) % 16 == 0 && (o - 19) / 16 < 15 => Some(((o - 19) / 16) as u8),
+                        o if o >= 19 && (o - 19) % 16 == 0 && (o - 19) / 16 < 15 => {
+                            Some(((o - 19) / 16) as u8)
+                        }
                         _ => None,
                     }
                 }
@@ -139,7 +141,9 @@ impl Inspector<Ctx> for Tracer {
             match digit {
                 Some(d) => self.entries.push((layer, chain, d)),
                 None => {
-                    self.bad_entry.get_or_insert(format!("chain {chain} entered at a non-entry offset (pc {pc})"));
+                    self.bad_entry.get_or_insert(format!(
+                        "chain {chain} entered at a non-entry offset (pc {pc})"
+                    ));
                 }
             }
         }
@@ -160,11 +164,29 @@ impl Evm {
     pub fn new(verifier: &std::sync::Arc<Code>, everleaf: &[u8]) -> Self {
         let mut db = CacheDB::<EmptyDB>::default();
         // a balance, for the calls with value (which must revert)
-        db.insert_account_info(CALLER, AccountInfo { balance: U256::from(10u64).pow(U256::from(30u64)), ..Default::default() });
+        db.insert_account_info(
+            CALLER,
+            AccountInfo {
+                balance: U256::from(10u64).pow(U256::from(30u64)),
+                ..Default::default()
+            },
+        );
         let worst = WORST_CODE.get().map(|v| &v[..]).unwrap_or(&[]);
-        for (addr, code) in [(VERIFIER, &verifier.bytes[..]), (EVERLEAF, everleaf), (GAS_CALLER, GAS_CALLER_CODE), (WORST, worst)] {
+        for (addr, code) in [
+            (VERIFIER, &verifier.bytes[..]),
+            (EVERLEAF, everleaf),
+            (GAS_CALLER, GAS_CALLER_CODE),
+            (WORST, worst),
+        ] {
             let code = Bytecode::new_raw(Bytes::copy_from_slice(code));
-            db.insert_account_info(addr, AccountInfo { code_hash: code.hash_slow(), code: Some(code), ..Default::default() });
+            db.insert_account_info(
+                addr,
+                AccountInfo {
+                    code_hash: code.hash_slow(),
+                    code: Some(code),
+                    ..Default::default()
+                },
+            );
         }
         let evm = Context::mainnet()
             .with_db(db)
@@ -204,12 +226,19 @@ impl Evm {
 
     pub fn call_verifier_value(&mut self, data: Vec<u8>, value: u64) -> Outcome {
         self.evm.inspector.reset_call();
-        let res = self.evm.inspect_tx(Self::tx_value(VERIFIER, data, U256::from(value))).expect("revm").result;
+        let res = self
+            .evm
+            .inspect_tx(Self::tx_value(VERIFIER, data, U256::from(value)))
+            .expect("revm")
+            .result;
         let output = match res {
             ExecutionResult::Success { output, .. } => Some(output.into_data().to_vec()),
             _ => None,
         };
-        Outcome { output, gas: self.evm.inspector.frame_gas }
+        Outcome {
+            output,
+            gas: self.evm.inspector.frame_gas,
+        }
     }
 
     /// Calls `target` through GAS_CALLER with exactly `gas` forwarded,
@@ -220,7 +249,11 @@ impl Evm {
         c[24..32].copy_from_slice(&gas.to_be_bytes());
         c[44..64].copy_from_slice(target.as_slice());
         c.extend_from_slice(data);
-        let res = self.evm.transact(Self::tx(GAS_CALLER, c)).expect("revm").result;
+        let res = self
+            .evm
+            .transact(Self::tx(GAS_CALLER, c))
+            .expect("revm")
+            .result;
         let out = match res {
             ExecutionResult::Success { output, .. } => output.into_data().to_vec(),
             r => panic!("the gas caller failed: {r:?}"),
@@ -259,7 +292,11 @@ impl Evm {
 
     /// Calls Everleaf's reference, untraced.
     pub fn call_everleaf(&mut self, data: Vec<u8>) -> Option<Vec<u8>> {
-        let res = self.evm.transact(Self::tx(EVERLEAF, data)).expect("revm").result;
+        let res = self
+            .evm
+            .transact(Self::tx(EVERLEAF, data))
+            .expect("revm")
+            .result;
         match res {
             ExecutionResult::Success { output, .. } => Some(output.into_data().to_vec()),
             _ => None,
