@@ -133,10 +133,14 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   checksum and the chains' entry offsets, the digest's fields, the FORS and
   authentication-path indices, every compressed address, `H_msg`'s inputs,
   the root comparison, and the decoding's bounds) computes what FIPS 205
-  defines, for every input, proved with `bv_decide`. The definitions they
-  reason about are generated from the Yul (`proofs/yul2lean.py`), not
-  restated by hand; CI fails if the generated model is stale. See
-  [proofs/README.md](proofs/README.md) for what they don't cover.
+  defines, for every input, proved with `bv_decide`; and section by
+  section (`H_msg` and M′, the FORS trees, each layer's WOTS+ chains, run
+  as raw bytecode, and its authentication path), the hash calls the code
+  makes are FIPS 205's, for any hash function. The code they reason about
+  is generated from the Yul (`proofs/yul2lean.py`), the chains' bytecode
+  included, not restated by hand; CI fails if the generated model is
+  stale. See [proofs/README.md](proofs/README.md) for what they don't
+  cover.
 
 `script/gen-test-copies.sh` builds the test copies of the verifier
 (`test/utils/VerifierCopies.json`): the forced worst case, the root-comparison
@@ -154,7 +158,7 @@ needed for SLH-DSA).
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
 make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
-make proofs    # the Lean model generated from the Yul, the proofs, and the hand-restated lines in the source
+make proofs    # the Lean model generated from the Yul, then the proofs
 make diff      # differential and coverage harness; DIFF_ARGS="--keys 2000 --seed 5" for a longer run
 ```
 

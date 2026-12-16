@@ -30,13 +30,11 @@ check-chains:
 test-copies:
 	./script/gen-test-copies.sh
 
-# The Lean proofs of the verifier's word arithmetic (proofs/, needs elan):
-# the model they reason about generated from the Yul first, and a check that
-# the lines they still restate by hand (the memory layout) are in the source.
+# The Lean proofs (proofs/, needs elan): the model they reason about
+# generated from the Yul first, the chains' bytecode included.
 proofs:
 	python3 -I proofs/yul2lean.py
 	cd proofs && lake build
-	./proofs/check-sync.sh
 
 # The differential and coverage harness (harness/, needs Rust): the deployed
 # code against RustCrypto, OpenSSL, circl and Everleaf, mutated inputs, and

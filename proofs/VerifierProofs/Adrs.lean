@@ -58,34 +58,9 @@ theorem fors_roots_adrsc (tree : BitVec 54) (leaf : BitVec 9) :
   unfold_adrs
   bv_decide
 
-/-- WOTS_HASH (Algorithms 5, 8), in buffer W (its ADRSc at 0x41): each
-layer writes `mstore(0x37, or(lb, shl(64, leaf)))`, chain 0 and hash 0;
-each chain writes its number with `mstore8(0x52, c)`, the low byte of the
-chain address, and each step its hash address with `mstore8(0x56, j)`. The
-window is 0x37..0x57: W's last 10 bytes of padding, then ADRSc. -/
-theorem wots_hash_adrsc (mem : BitVec 256) (layer : BitVec 3) (tree : BitVec 54) (leaf : BitVec 9)
-    (chain : BitVec 6) (j : BitVec 4) :
-    let w := Model.wotsHashAdrs (lb (layer.setWidth 256) (tree.setWidth 256)) (leaf.setWidth 256)
-    let m := write 32 (write 32 (write 32 mem 0 32 w) 27 1 (chain.setWidth 8)) 31 1 (j.setWidth 8)
-    read 32 m 0 10 = 0 ∧
-      (read 32 m 10 22).setWidth 256 = adrsc (adrs (layer.setWidth 256) (tree.setWidth 256) WOTS_HASH
-        (leaf.setWidth 256) (chain.setWidth 256) (j.setWidth 256)) := by
-  simp only [lb, Model.lb, Model.wotsHashAdrs, read, write, Nat.reduceMul, Nat.reduceSub]
-  unfold_adrs
-  bv_decide
-
-/-- W's padding: W is A moved up a byte, so its 48 zero bytes (0x11..0x41)
-overlap A. Of what is written below 0x52 before the chains, A's PK.seed
-(`mstore(0, seedWord)`), A's first ADRSc (`mstore(0x36, fb)`, layer 0) and
-W's PK.seed (`mstore(1, seedWord)`), none puts anything but zeros there, on
-memory that starts zero. The window is 0x00..0x57. -/
-theorem w_padding (pk : BitVec 256) (tree : BitVec 54) (leaf : BitVec 9) :
-    let seedWord := Model.seedWord pk
-    let fb := Model.forsLeafAdrs (Model.fb (tree.setWidth 256) (leaf.setWidth 256))
-    let m := write 87 (write 87 (write 87 0 0 32 seedWord) 0x36 32 fb) 1 32 seedWord
-    read 87 m 1 16 = pk.extractLsb' 128 128 ∧ read 87 m 0x11 48 = 0 := by
-  simp only [Model.fb, Model.seedWord, Model.forsLeafAdrs, read, write, Nat.reduceMul, Nat.reduceSub]
-  bv_decide
+/- WOTS_HASH (Algorithms 5, 8), in buffer W with its chain and hash-address
+bytes, and W's seed and padding: ChainLayout.lean (`hash_bytes`, `wseed`,
+`chains_fips`), on the generated chain section and the chains' bytecode. -/
 
 /-- WOTS_PK (Algorithm 8, lines 13-15): type 1, key pair leaf. -/
 theorem wots_pk_adrsc (layer : BitVec 3) (tree : BitVec 54) (leaf : BitVec 9) :

@@ -27,11 +27,11 @@ string and hex literals). What model.txt can name, and how it becomes Lean:
     NAME[N](P, ...) := F let V #A..B[/S]  (likewise for the others)
         the same for occurrences A..B (every Sth), as a function of an
         index i < N.
-    NAME(P, ...) := F ops (start[@K] | let V [#N]) (.. | ..<) let W [#M]
+    NAME(P, ...) := F ops (start[@K] | let V [#N]) [<](.. | ..<) let W [#M]
         straight-line memory code as Layout.Op (OpsTranslator), from the
         first statement of the block holding the end (the Kth such block in
-        source order) or the one named, to the one named or (..<) just
-        before it.
+        source order) or the one named (<: just after it), to the one named
+        or (..<) just before it.
     NAME(P, ...) := F span let V [#N] .. assign W [#M]
         consecutive lets and assignments of one block, from the first named
         to the second, as one definition returning the last one's variable.
@@ -464,7 +464,7 @@ def blocks(block):
 
 OPS = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\((?P<params>[^)]*)\)\s*:=\s*(?P<scope>\w+)\s+ops\s+
-        (?:(?P<start>start)(?:@(?P<startn>\d+))?|(?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?)\s*(?P<dots>\.\.<?)\s*
+        (?:(?P<start>start)(?:@(?P<startn>\d+))?|(?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?)\s*(?P<after><)?(?P<dots>\.\.<?)\s*
         (?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
     re.X,
 )
@@ -491,6 +491,11 @@ class OpsTranslator:
         X := shr(staticcall(gas(), 2, I, L, O, M), X)    hash I L O M, then shr1
         pop(staticcall(gas(), 2, I, L, O, M))            hash I L O M
         let f := staticcall(gas(), 2, I, L, O, M)        hash I L O M  (also f := ...)
+        mstore8(A, E)                     store8 A E
+        f := verbatim_2i_1o(hex"..", E, f)  code (NAMECode k) E, the kth block's
+                                          bytes a definition of their own
+        let V := E, V := E                a word the section computes (a Lean
+                                          let before the list)
         { ... }                           its statements, in order
 
     In a hash, I is a number or callvalue() (0: a call with value reverts),
@@ -498,10 +503,13 @@ class OpsTranslator:
     hash call is taken to succeed (its flag 1): one that fails leaves too
     little gas for the next instruction (the verifier's header)."""
 
-    def __init__(self, known, params):
+    def __init__(self, known, params, name):
         self.t = Translator(known)
         self.params = set(params)
         self.lets = []  # word values bound in the section: Lean lets before the list
+        self.letNames = set()
+        self.name = name
+        self.codes = []  # the verbatim blocks' bytes, in source order
 
     def num(self, e, what):
         if e[0] != "num":
@@ -567,13 +575,25 @@ class OpsTranslator:
             elif s[0] in ("let", "assign") and s[2] == ["h"]:
                 if s[3] != ("call", "and", [("var", "X"), ("num", 16, "16")], s[3][3] if s[3][0] == "call" else None):
                     raise YulError(f"line {line}: h isn't and(X, 16)")
+            elif s[0] in ("let", "assign") and s[2] == ["f"] and s[3][0] == "call" \
+                    and s[3][1] == "verbatim_2i_1o":
+                # raw bytecode, entered with its second argument on top and f
+                code, entry, f = s[3][2]
+                m = re.fullmatch(r'hex"((?:[0-9a-fA-F]{2})+)"', code[1]) if code[0] == "lit" else None
+                if not m or f != ("var", "f"):
+                    raise YulError(f"line {line}: a verbatim block that isn't f := verbatim_2i_1o(hex\"..\", E, f)")
+                self.codes.append(bytes.fromhex(m.group(1)))
+                out.append(f".code ({self.name}Code {len(self.codes) - 1}) {self.value(entry, line)}")
             elif s[0] in ("let", "assign") and s[2] == ["f"]:
                 out.append(self.hash(s[3]))
-            elif s[0] == "let" and len(s[2]) == 1 and s[2][0] not in ("X", "h", "f"):
-                # a word the section computes from its parameters (seedWord, fb)
+            elif s[0] == "let" and len(s[2]) == 1 and s[2][0] not in ("X", "h", "f") \
+                    or s[0] == "assign" and len(s[2]) == 1 and s[2][0] in self.letNames:
+                # a word the section computes from its parameters (seedWord,
+                # fb, e), or computes again
                 v = s[2][0]
                 self.lets.append(f"  let {v} := {self.value(s[3], line)}")
                 self.params.add(v)
+                self.letNames.add(v)
             elif s[0] == "expr" and s[2][0] == "call":
                 c = s[2]
                 if c[1] == "mstore":
@@ -592,6 +612,9 @@ class OpsTranslator:
                         out.append(f".copy {self.addr(a)} {self.num(v[2][0], f'line {line}'):#x}")
                     else:
                         out.append(f".store {self.nat(a, line)} {self.value(v, line)}")
+                elif c[1] == "mstore8":
+                    a, v = c[2]
+                    out.append(f".store8 {self.nat(a, line)} {self.value(v, line)}")
                 elif c[1] == "calldatacopy":
                     d, src, n = c[2]
                     if src[0] == "call" and src[1] == "add" and src[2][0] == ("var", "s") and src[2][1][0] == "num":
@@ -657,15 +680,26 @@ def generate():
                 raise YulError(f"model.txt: {line}: {len(cands)} blocks hold both ends")
             top = cands[0][2]
             i1 = 0 if op.group("start") else hits(cands[0], op.group("k1"), op.group("v1"))[int(op.group("o1") or 0)]
+            if op.group("after"):
+                # from just after the start, not it
+                i1 += 1
             i2 = hits(cands[0], op.group("k2"), op.group("v2"))[int(op.group("o2") or 0)]
             if op.group("dots") == "..<":
                 # up to the end, not it
                 i2 -= 1
-            ot = OpsTranslator(known, params)
+            ot = OpsTranslator(known, params, name)
             items = ot.stmts(top[i1:i2 + 1], [])
             vals = [p for p in params if p != "s"]
             ps = lean_params(vals, ot.t.uses)
             args = " ".join(vals)
+            if ot.codes:
+                # the verbatim blocks' bytes, by index
+                out.append(f"/-- {op.group('scope')}: the {len(ot.codes)} raw bytecode blocks of {name}, by index. -/")
+                out.append(f"def {name}Code : Nat → List Mem.Byte")
+                for k, bs in enumerate(ot.codes):
+                    out.append(f"  | {k} => [" + ", ".join(f"0x{b:02x}" for b in bs) + "]")
+                out.append("  | _ => []")
+                out.append("")
             # each nested block its own definition, numbered in source order;
             # a block may not use the section's own lets (only parameters)
             blks = [it for it in items if isinstance(it, tuple)]

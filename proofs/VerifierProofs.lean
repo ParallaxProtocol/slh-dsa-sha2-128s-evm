@@ -10,3 +10,6 @@ import VerifierProofs.Layout
 import VerifierProofs.FipsLayout
 import VerifierProofs.AuthLayout
 import VerifierProofs.HmsgLayout
+import VerifierProofs.Bytecode
+import VerifierProofs.Chains
+import VerifierProofs.ChainLayout

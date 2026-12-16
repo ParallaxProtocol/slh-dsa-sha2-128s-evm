@@ -48,6 +48,15 @@ forsOps(s, pk, md, idxTree, idxLeaf) := slhVerify ops let seedWord .. let f
 -- from tw to the call into 0x56, after the layer's chains
 authOps(lb, leaf) := slhVerify ops let tw .. assign f #35
 
+-- W's PK.seed (ChainLayout.lean): the one statement between the T_k call and
+-- the hypertree loop
+wSeedOps(seedWord) := slhVerify ops let f <..< let tree
+
+-- A layer's 35 WOTS+ chains as memory operations (ChainLayout.lean): from the
+-- entry offsets' word e to T_len's address, the chains' raw bytecode blocks
+-- as they are in the Yul (chainOpsCode)
+chainOps(sp, lb, leaf, dd) := slhVerify ops let e ..< let tw
+
 -- H_msg as memory operations (HmsgLayout.lean): slhVerify's first lines,
 -- up to reading the digest
 hmsgOps(s, pk, mLen) := slhVerify ops start ..< let dg

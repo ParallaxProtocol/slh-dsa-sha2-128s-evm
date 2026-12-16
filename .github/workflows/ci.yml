@@ -80,7 +80,7 @@ jobs:
           path: harness/out/
 
   proofs:
-    name: Lean proofs of the verifier's word arithmetic
+    name: Lean proofs of the verifier's arithmetic and memory layout
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -99,6 +99,3 @@ jobs:
 
       - name: Proofs
         run: lake build
-
-      - name: The Yul lines they restate by hand are in the source
-        run: ./check-sync.sh

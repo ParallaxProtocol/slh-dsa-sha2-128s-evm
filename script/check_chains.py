@@ -13,6 +13,11 @@ last call. It hashes in buffer W: ADRSc at 0x41 with the hash address in its
 last byte, 0x56; the payload, the chain's value, at 0x57; the input starts at
 0x01, which is the flag f, so a call's 1 is the next call's input offset. Its
 end goes to its slot in T, tp = 0xd6 + 16c. See the verifier's comments.
+
+proofs/VerifierProofs/Chains.lean holds the same template in Lean and proves
+what it does, run as EVM bytecode, for every digit; ChainLayout.lean checks
+the blocks in the Yul against it by evaluation. This script stays as the
+quick check, one that needs no Lean.
 """
 import re
 import sys
