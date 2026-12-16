@@ -117,6 +117,16 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   made by `--grind-valid`) and are signed again every run, with a valid
   signature ending in a zero byte: cut from the calldata, that byte reads
   back as the same 0, so only the bounds check refuses it.
+  Raw calldata (`harness/src/raw.rs`, `--raw R` calls per signature):
+  arbitrary bytes for every entry point, unknown selectors, calldata under
+  4 bytes and calls with value, the signed arguments placed at random
+  offsets among junk, overlapping, out of order or cut short, offsets and
+  lengths at the decoding rules' limits (2^32, 32 and 287 bytes, 7,856,
+  2^16, all ones), each judged by an independent decoder written from the
+  rules the verifier states and RustCrypto: it must return exactly that,
+  or revert exactly where that says. `--require-coverage` also holds raw
+  calls to reach acceptance by both `verify` and `verifyInternal`, and
+  every entry point.
   Gas is checked where a caller meets it, through a contract that forwards
   an exact amount: for every valid signature and some other inputs, the
   least amount that answers, that `VERIFY_GAS_BOUND` answers, and that less

@@ -11,9 +11,14 @@
 //! JUMPI, and every (layer, chain, digit) entry into the WOTS+ chain code,
 //! for accepted and refused signatures apart.
 //!
+//! Each valid signature also seeds R raw calls (raw.rs): arbitrary calldata
+//! for every entry point, offsets and lengths at the decoding rules' limits,
+//! arguments overlapping or cut short, judged by an independent decoder of
+//! the rules the verifier states.
+//!
 //!     cargo run --release -- [--keys N] [--sigs-per-key S] [--mutants M] [--seed X]
 //!                            [--everleaf-every E] [--internal-every I]
-//!                            [--cross-sign-every C] [--report FILE] [--require-coverage]
+//!                            [--cross-sign-every C] [--raw R] [--report FILE] [--require-coverage]
 //!
 //! from harness/, after `forge build` and `make tools` at the root, or
 //! `make diff` there. Exits 1 on a finding, 2 on a coverage shortfall
@@ -25,6 +30,7 @@ mod fips205;
 mod gas;
 mod grind;
 mod mutate;
+mod raw;
 mod refs;
 
 use std::path::{Path, PathBuf};
@@ -54,6 +60,7 @@ struct Opts {
     keys: u64,
     sigs_per_key: usize,
     mutants: usize,
+    raw: usize,
     seed: u64,
     everleaf_every: u64,
     internal_every: u64,
@@ -75,6 +82,7 @@ fn opts() -> Opts {
         keys: 48,
         sigs_per_key: 3,
         mutants: 200,
+        raw: 8,
         seed: 1,
         everleaf_every: 8,
         internal_every: 4,
@@ -106,6 +114,7 @@ fn opts() -> Opts {
             "--keys" => o.keys = num(),
             "--sigs-per-key" => o.sigs_per_key = num().max(2) as usize,
             "--mutants" => o.mutants = num() as usize,
+            "--raw" => o.raw = num() as usize,
             "--seed" => o.seed = num(),
             "--everleaf-every" => o.everleaf_every = num().max(1),
             "--internal-every" => o.internal_every = num().max(1),
@@ -126,6 +135,9 @@ fn opts() -> Opts {
 #[derive(Serialize, Clone, Debug)]
 struct Finding {
     what: String,
+    /// for a raw call, its calldata (and value), in place of key, hash, sig
+    #[serde(skip_serializing_if = "String::is_empty")]
+    calldata: String,
     family: String,
     key: String,
     hash: String,
@@ -292,6 +304,7 @@ impl Worker {
         }
         self.tally.findings.push(Finding {
             what,
+            calldata: String::new(),
             family: case.family.to_string(),
             key: hex0x(&case.key),
             hash: hex0x(&case.hash),
@@ -470,6 +483,51 @@ impl Worker {
         }
     }
 
+    /// One raw call: what the verifier does against what the independent
+    /// decoder and RustCrypto say it must.
+    fn raw(&mut self, m: &raw::Material, rng: &mut impl Rng) {
+        let (family, data, value) = raw::generate(rng, m);
+        let judged = raw::expect(&data, value);
+        let out = self.evm.call_verifier_value(data.clone(), value);
+        self.evm.tracer().entries.clear();
+        let _ = self.evm.tracer().bad_entry.take();
+        let e = self.tally.families.entry(format!("{family}/{}", judged.entry)).or_default();
+        e[0] += 1;
+        e[1] += (judged.accepted == Some(true)) as u64;
+        let ok = match &judged.want {
+            raw::Want::Revert => out.output.is_none(),
+            raw::Want::Word(w) => out.output.as_deref() == Some(&w[..]),
+        };
+        let mut problems = Vec::new();
+        if !ok {
+            problems.push(format!(
+                "raw {family} ({}): returned {:?}, want {:?}",
+                judged.entry,
+                out.output.as_ref().map(hex::encode),
+                judged.want
+            ));
+        }
+        if out.gas > self.bound && judged.want != raw::Want::Revert {
+            problems.push(format!("raw {family}: {} gas, over VERIFY_GAS_BOUND", out.gas));
+        }
+        for what in problems {
+            if !self.quiet {
+                eprintln!("FINDING [{family}]: {what}");
+            }
+            self.tally.findings.push(Finding {
+                what,
+                calldata: format!("{}{}", hex0x(&data), if value != 0 { format!(" value {value}") } else { String::new() }),
+                family: family.to_string(),
+                key: String::new(),
+                hash: String::new(),
+                sig: String::new(),
+                yul: String::new(),
+                references: judged.accepted.map(|a| vec![("rustcrypto".to_string(), a)]).unwrap_or_default(),
+                gas: out.gas,
+            });
+        }
+    }
+
     fn everleaf_every(&self) -> u64 {
         EVERLEAF_EVERY.load(Ordering::Relaxed)
     }
@@ -521,6 +579,9 @@ impl Worker {
             let (k, hash, sig) = &sigs[j];
             let siblings: Vec<_> = sigs.iter().enumerate().filter(|(x, _)| *x != j).map(|(_, s)| s.clone()).collect();
             self.run(&Case { family: "valid", key: k.clone(), hash: *hash, sig: sig.clone() }, Some(true), &mut rng);
+            for _ in 0..o.raw {
+                self.raw(&raw::Material { key: k, hash: *hash, sig }, &mut rng);
+            }
             let base = Base {
                 key: k,
                 hash: *hash,
@@ -1167,7 +1228,19 @@ fn main() {
         println!("  {k:24} {:>9} / {}", v[0], v[1]);
     }
     println!("report: {}", o.report.display());
-    let short = report.coverage.shortfalls();
+    let mut short = report.coverage.shortfalls();
+    // the raw calls must reach acceptance by verify and verifyInternal, laid
+    // out leniently, and every entry point
+    if o.raw > 0 {
+        for (f, need_acc) in [("raw_verify/verify", true), ("raw_internal/verifyInternal", true),
+            ("raw_valid_key/validKey", false), ("raw_gas_bound/gas_bound", false), ("raw_selector/unknown", false)]
+        {
+            match tally.families.get(f) {
+                Some(v) if !need_acc || v[1] > 0 => {}
+                _ => short.push(format!("raw calls: {f} never {}", if need_acc { "accepted" } else { "ran" })),
+            }
+        }
+    }
     if o.require_coverage {
         if short.is_empty() {
             println!("coverage: as required");
