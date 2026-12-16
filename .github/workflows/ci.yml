@@ -33,7 +33,15 @@ jobs:
       - name: Format
         run: forge fmt --check
 
-      - name: Tests, opcode gate, chain template, ACVP source, test copies
+      # the test vectors' sources (ACVP-Server releases, the SPHINCS+ round 3
+      # package, the SPHINCS+ KATs built at pinned commits), each checked
+      # against its pinned hash when extracted
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/slh-dsa-sha2-128s-vectors
+          key: vectors-${{ hashFiles('script/fetch-vectors.sh', 'testdata/extract_*.py') }}
+
+      - name: Tests, opcode gate, chain template, test vectors' sources, test copies
         run: make test-ci
 
       - name: Reproducible build

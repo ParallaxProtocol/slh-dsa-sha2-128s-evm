@@ -68,10 +68,25 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
 
 ## How it's tested
 
-- **NIST**: every SLH-DSA-SHA2-128s ACVP vector without a pre-hash, sigVer
-  and sigGen (56), through `verifyInternal` (`testdata/acvp-sha2-128s.json.gz`,
-  which CI checks is what `testdata/extract_acvp.py` makes from the vectors
-  the pinned circl ships).
+- **NIST**: every SLH-DSA-SHA2-128s verification case in ACVP-Server's
+  sample vectors (399: releases v1.1.0.37, .38, .40, .44 and .44's
+  `-tr1` sets, which share no signature), through `verifyInternal`:
+  sigVer's valid and invalid cases (R, FORS or hypertree changed, message
+  changed, signature a byte short or long) and sigGen's signatures, for
+  the internal interface, pure SLH-DSA with a context, and HashSLH-DSA
+  over each of FIPS 205's 12 pre-hash functions, M′ computed by
+  `testdata/extract_acvp.py` (`testdata/acvp-sha2-128s.json.gz`).
+- **The SPHINCS+ team's KATs**: the 100 of their reference
+  implementation's FIPS 205 branch verify; 25 each of SPHINCS+ 3.1 and
+  round 3 are refused, valid SPHINCS+ but not FIPS 205, which reads the
+  FORS indices' bits in the other order (`testdata/extract_sphincs.py`,
+  `testdata/sphincs-sha2-128s.json.gz`). The harness runs both files
+  through the verifier, Everleaf and RustCrypto too.
+  CI checks both files are what the extractors make from their sources
+  (`script/check-vectors.sh`): each fetched at a pinned release or commit
+  and checked against a pinned hash, the SPHINCS+ KATs rebuilt from the
+  reference at pinned commits, the FIPS 205 branch's matching the SHA-256
+  it publishes.
 - **Three other implementations**: signatures from
   [circl](https://github.com/cloudflare/circl) (through `tools/pqsign` and
   `vm.ffi`, over random keys, digests and randomizers), from OpenSSL
@@ -189,7 +204,9 @@ changed.
 
 ## Build and test
 
-Needs Foundry 1.2.3, Go 1.27 (for the test signer), Python 3 and jq. The
+Needs Foundry 1.2.3, Go 1.27 (for the test signer), Python 3 and jq;
+`make test-ci` also network access, git, unzip and a C compiler (to fetch
+the test vectors' sources and build the SPHINCS+ KATs). The
 proofs need [elan](https://github.com/leanprover/elan), the harness Rust
 1.85 or later, Perl and make (it builds its own OpenSSL, 3.5 or later being
 needed for SLH-DSA), the symbolic checks halmos 0.3.3.
@@ -197,7 +214,7 @@ needed for SLH-DSA), the symbolic checks halmos 0.3.3.
 ```sh
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
-make test-ci   # CI: more fuzzing, opcode gate, chain template, ACVP source, test copies current
+make test-ci   # CI: more fuzzing, opcode gate, chain template, test vectors' sources, test copies current
 make proofs    # the Lean model generated from the Yul, the proofs, then their axioms
 make symbolic  # halmos over the deployed code
 make symbolic-mutants  # each verifier copy in script/symbolic-mutants.sh fails a symbolic check

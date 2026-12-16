@@ -1,4 +1,4 @@
-.PHONY: all tools build test test-ci check-opcodes check-chains check-acvp test-copies proofs symbolic symbolic-mutants diff mutation-score gas-sweep clean
+.PHONY: all tools build test test-ci check-opcodes check-chains check-vectors test-copies proofs symbolic symbolic-mutants diff mutation-score gas-sweep clean
 
 all: build test
 
@@ -13,9 +13,9 @@ build:
 test: tools
 	forge test
 
-# CI: more fuzzing, the opcode gate, the chains' template, the ACVP vectors'
-# source, and the test copies current.
-test-ci: tools test-copies check-opcodes check-chains check-acvp
+# CI: more fuzzing, the opcode gate, the chains' template, the test vectors
+# their sources make, and the test copies current.
+test-ci: tools test-copies check-opcodes check-chains check-vectors
 	FOUNDRY_PROFILE=ci forge test
 	git diff --exit-code test/utils/VerifierCopies.json
 
@@ -27,9 +27,10 @@ check-opcodes: build
 check-chains:
 	python3 -I script/check_chains.py
 
-# testdata/acvp-sha2-128s.json.gz is NIST's vectors as circl ships them.
-check-acvp:
-	./script/check-acvp.sh
+# testdata/{acvp,sphincs}-sha2-128s.json.gz are what testdata/extract_*.py
+# make from their pinned sources (fetched, cached in $$VECTORS_CACHE).
+check-vectors:
+	./script/check-vectors.sh
 
 test-copies:
 	./script/gen-test-copies.sh

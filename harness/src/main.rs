@@ -1339,6 +1339,71 @@ struct SignedVector {
 
 /// Signs the vectors again, with all three signers, which must give the
 /// same bytes (a finding on `w` if not).
+/// The standard vectors (testdata/acvp-sha2-128s.json.gz, NIST's ACVP, and
+/// testdata/sphincs-sha2-128s.json.gz, the SPHINCS+ team's KATs; see
+/// testdata/extract_*.py): every case is slh_verify_internal over the M' its
+/// extractor computed, and the verifier's verifyInternal, Everleaf's and
+/// RustCrypto's must each answer it as the case says. Returns the cases run.
+fn standard_vectors(w: &mut Worker, root: &Path) -> u64 {
+    let mut n = 0;
+    for file in [
+        "testdata/acvp-sha2-128s.json.gz",
+        "testdata/sphincs-sha2-128s.json.gz",
+    ] {
+        let f = std::fs::File::open(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let data: serde_json::Value = serde_json::from_reader(flate2::read::GzDecoder::new(f))
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        let field = |c: &serde_json::Value, k: &str| hex::decode(c[k].as_str().expect(k)).expect(k);
+        for c in data["cases"].as_array().expect("cases") {
+            let id = c["id"].as_str().expect("id");
+            let pk: [u8; 32] = field(c, "pk").try_into().expect("pk");
+            let m = field(c, "mPrime");
+            let sig = field(c, "signature");
+            let valid = c["valid"].as_bool().expect("valid");
+            let data = code::verify_internal_call(&pk, &m, &sig);
+            let o = w.evm.call_verifier(data.clone());
+            w.evm.tracer().entries.clear();
+            let _ = w.evm.tracer().bad_entry.take();
+            let everleaf = w.evm.call_everleaf(data);
+            let rc = refs::rc_verify_internal(&pk, &m, &sig);
+            let mut want = [0u8; 32];
+            want[31] = valid as u8;
+            let e = w
+                .tally
+                .families
+                .entry("standard_vector".to_string())
+                .or_default();
+            e[0] += 1;
+            e[1] += valid as u64;
+            n += 1;
+            if o.output.as_deref() != Some(&want[..])
+                || everleaf.as_deref() != Some(&want[..])
+                || rc != valid
+            {
+                let case = Case {
+                    family: "standard_vector",
+                    key: pk.to_vec(),
+                    hash: [0; 32],
+                    sig: sig.clone(),
+                };
+                w.finding(
+                    format!(
+                        "{id} ({}): verifier {:?}, Everleaf {:?}, RustCrypto {rc}",
+                        if valid { "valid" } else { "invalid" },
+                        o.output.as_ref().map(hex::encode),
+                        everleaf.as_ref().map(hex::encode)
+                    ),
+                    &case,
+                    String::new(),
+                    vec![("RustCrypto".into(), rc)],
+                    o.gas,
+                );
+            }
+        }
+    }
+    n
+}
+
 fn sign_vectors(w: &mut Worker, path: &Path) -> Vec<SignedVector> {
     let Ok(text) = std::fs::read_to_string(path) else {
         eprintln!(
@@ -1545,6 +1610,10 @@ fn main() {
     );
     let vectors = sign_vectors(&mut first, &o.vectors);
     run_vectors(&mut first, &vectors, &mut rng);
+    let n_standard = standard_vectors(&mut first, &o.root);
+    eprintln!(
+        "standard vectors (ACVP, SPHINCS+ KATs): {n_standard}, each through the verifier, Everleaf and RustCrypto"
+    );
     let first_tally = first.drain();
     let first_cases = first.cases;
     drop(first);

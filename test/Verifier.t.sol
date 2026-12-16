@@ -61,62 +61,85 @@ contract VerifierTest is Base {
     }
 
     string constant ACVP = "testdata/acvp-sha2-128s.json.gz";
+    string constant SPHINCS = "testdata/sphincs-sha2-128s.json.gz";
 
-    /// Every SLH-DSA-SHA2-128s vector NIST's ACVP has without a pre-hash:
-    /// sigVer (tgId 19 external, 31 internal; valid and invalid) and the
-    /// signatures sigGen produced (tgId 19 and 31 deterministic, 55 and 67
-    /// randomised; all valid), run through Algorithm 20. An external
-    /// vector's M' is built here as Algorithm 24 does (0x00 || |ctx| || ctx || M);
-    /// an internal one's message is M' itself.
+    /// A case of script/vectors.py: slh_verify_internal over mPrime, which
+    /// the extractor computed for the case's kind (0 internal: the message;
+    /// 1 pure: 0x00 || |ctx| || ctx || M; 2 preHash: 0x01 || |ctx| || ctx ||
+    /// OID || PH(M)).
+    struct Vector {
+        string id;
+        uint8 kind;
+        bytes32 pk;
+        bytes mPrime;
+        bytes signature;
+        bool valid;
+    }
+
+    /// Every SLH-DSA-SHA2-128s verification case of NIST's ACVP sample
+    /// vectors (ACVP-Server v1.1.0.37, .38, .40, .44 and .44's -tr1 sets,
+    /// testdata/extract_acvp.py): sigVer's valid and invalid cases (R, FORS
+    /// or hypertree changed, message changed, signature a byte short or
+    /// long) and sigGen's signatures, for the internal interface, pure
+    /// SLH-DSA with a context, and HashSLH-DSA over each of the 12 pre-hash
+    /// functions, all through Algorithm 20.
     function test_ACVP() public {
-        _runACVP(ISlhDsaInternal(address(slh)));
+        _runVectors(ISlhDsaInternal(address(slh)), ACVP, [uint256(135), 112, 152], [uint256(81), 64, 104]);
     }
 
     function test_ACVP_Reference() public {
-        _runACVP(new EverleafVerifier());
+        _runVectors(new EverleafVerifier(), ACVP, [uint256(135), 112, 152], [uint256(81), 64, 104]);
     }
 
-    function _runACVP(ISlhDsaInternal impl) internal {
-        uint256 n = abi.decode(_acvp("count"), (uint256));
-        // 2 sigVer groups of 14 and 4 sigGen groups of 7: any other count
-        // means the file or the script lost or gained some.
-        assertEq(n, 56, "ACVP vector count");
-        uint256 valid;
-        uint256 internalCount;
-        for (uint256 i; i < n; ++i) {
-            (
-                uint256 tcId,
-                uint256 tgId,
-                bool internalIf,
-                bytes32 pk,
-                bytes memory ctx,
-                bytes memory m,
-                bytes memory sig,
-                bool want
-            ) = abi.decode(_acvp(vm.toString(i)), (uint256, uint256, bool, bytes32, bytes, bytes, bytes, bool));
-            bytes memory mPrime = internalIf ? m : abi.encodePacked(uint8(0), uint8(ctx.length), ctx, m);
-            assertLe(ctx.length, 255);
-            assertEq(
-                impl.verifyInternal(pk, mPrime, sig),
-                want,
-                string.concat("tgId ", vm.toString(tgId), " tcId ", vm.toString(tcId))
-            );
-            if (want) valid++;
-            if (internalIf) internalCount++;
+    /// The SPHINCS+ team's KATs (testdata/extract_sphincs.py): 100 by their
+    /// reference's FIPS 205 branch, which must verify, and 25 each by
+    /// SPHINCS+ 3.1 and round 3, which must not: valid SPHINCS+, but FIPS 205
+    /// reads the FORS indices' bits in the other order.
+    function test_SphincsKATs() public {
+        _runVectors(ISlhDsaInternal(address(slh)), SPHINCS, [uint256(50), 100, 0], [uint256(0), 100, 0]);
+    }
+
+    function test_SphincsKATs_Reference() public {
+        _runVectors(new EverleafVerifier(), SPHINCS, [uint256(50), 100, 0], [uint256(0), 100, 0]);
+    }
+
+    /// Runs every case of `file` through `impl`, which must answer each as
+    /// the case says. `kinds` and `valids` are how many cases of each kind
+    /// there are, and how many of them valid: any other count means the
+    /// file or the script lost or gained some.
+    function _runVectors(ISlhDsaInternal impl, string memory file, uint256[3] memory kinds, uint256[3] memory valids)
+        internal
+    {
+        uint256 n = abi.decode(_vectors(file, "count", ""), (uint256));
+        assertEq(n, kinds[0] + kinds[1] + kinds[2], "vector count");
+        uint256[3] memory seenKinds;
+        uint256[3] memory seenValid;
+        for (uint256 from; from < n; from += 20) {
+            uint256 to = from + 20 < n ? from + 20 : n;
+            Vector[] memory vs = abi.decode(_vectors(file, vm.toString(from), vm.toString(to)), (Vector[]));
+            assertEq(vs.length, to - from);
+            for (uint256 i; i < vs.length; ++i) {
+                Vector memory v = vs[i];
+                assertEq(impl.verifyInternal(v.pk, v.mPrime, v.signature), v.valid, v.id);
+                seenKinds[v.kind]++;
+                if (v.valid) seenValid[v.kind]++;
+            }
         }
-        // 2 + 2 valid sigVer cases, 28 sigGen signatures.
-        assertEq(valid, 32, "valid vectors");
-        assertEq(internalCount, 28, "internal-interface vectors");
+        for (uint256 k; k < 3; ++k) {
+            assertEq(seenKinds[k], kinds[k], "cases of a kind");
+            assertEq(seenValid[k], valids[k], "valid cases of a kind");
+        }
     }
 
-    /// One answer of script/acvp_vector.py: "count", or a vector's index.
-    function _acvp(string memory arg) internal returns (bytes memory) {
-        string[] memory cmd = new string[](5);
+    /// One answer of script/vectors.py: the count, or cases from to to - 1.
+    function _vectors(string memory file, string memory from, string memory to) internal returns (bytes memory) {
+        string[] memory cmd = new string[](bytes(to).length == 0 ? 5 : 6);
         cmd[0] = "python3";
         cmd[1] = "-I";
-        cmd[2] = "script/acvp_vector.py";
-        cmd[3] = ACVP;
-        cmd[4] = arg;
+        cmd[2] = "script/vectors.py";
+        cmd[3] = file;
+        cmd[4] = from;
+        if (bytes(to).length != 0) cmd[5] = to;
         return vm.ffi(cmd);
     }
 

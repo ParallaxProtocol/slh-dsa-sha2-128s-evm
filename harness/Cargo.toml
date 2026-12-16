@@ -8,6 +8,7 @@ description = "Differential and coverage harness for the SLH-DSA-SHA2-128s EVM v
 license = "MIT"
 
 [dependencies]
+flate2 = "1"
 hex = "0.4.3"
 hmac = "0.12"
 rand = "0.8"
