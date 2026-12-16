@@ -139,6 +139,24 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   each one byte changed (a constant, or an opcode swapped for a kin), must
   each draw a finding from a short pass that the unchanged code passes
   clean; it lists the survivors.
+- **Symbolic checks** (`test/symbolic`, halmos): the deployed code, every
+  calldata byte a check doesn't fix symbolic, every call a STATICCALL.
+  For `verify` and `verifyInternal`, at several layouts (the arguments in
+  any order, at odd offsets, junk between and after them), a signature
+  with its top layer's 704 bytes symbolic is answered exactly as Everleaf
+  answers it, without reverting: acceptance goes through the root those
+  bytes give. Earlier layers can't be symbolic, as their roots pick the
+  next layer's chain entry points. With every length symbolic, anything
+  but a 32- to 287-byte key and a 7,856-byte signature within the calldata
+  gets 0xffffffff (for `verifyInternal`, false), also at offsets of 2^32
+  and over. `validKey` is exact, `VERIFY_GAS_BOUND` returns its bound, and
+  any other selector, calldata under 4 bytes, or a call with value
+  reverts. halmos leaves SHA-256 uninterpreted even on a concrete input;
+  `script/halmos_sha256.py` computes it there, and fixes halmos 0.3.3's
+  width for a symbolic input. Each verifier copy with one decoding rule
+  loosened, or the root comparison one bit short, fails a check. The only
+  one that passes drops the key offset's 2^32 bound, which doesn't change
+  the answer: a wrapped offset reads a length that is refused.
 - **Lean 4 proofs** (`proofs/`): for any hash function, the verifier's
   runtime code returns what its ABI promises in FIPS 205's terms:
   `verify` 0x024ad318 exactly when its arguments decode and slh_verify
@@ -168,13 +186,14 @@ changed.
 Needs Foundry 1.2.3, Go 1.27 (for the test signer), Python 3 and jq. The
 proofs need [elan](https://github.com/leanprover/elan), the harness Rust
 1.85 or later, Perl and make (it builds its own OpenSSL, 3.5 or later being
-needed for SLH-DSA).
+needed for SLH-DSA), the symbolic checks halmos 0.3.3.
 
 ```sh
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
 make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
 make proofs    # the Lean model generated from the Yul, then the proofs
+make symbolic  # halmos over the deployed code
 make diff      # differential and coverage harness; DIFF_ARGS="--keys 2000 --seed 5" for a longer run
 ```
 

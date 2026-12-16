@@ -22,6 +22,12 @@ cbor_metadata = false
 ffi = true
 fs_permissions = [{ access = "read", path = "./testdata" }, { access = "read", path = "./test/utils" }, { access = "read", path = "./out" }]
 
+# halmos (make symbolic) needs the ASTs, which a plain build leaves out and
+# its cache then keeps out: it builds into its own directories.
+[profile.halmos]
+out = "out-halmos"
+cache_path = "cache-halmos"
+
 [fuzz]
 runs = 1000
 seed = "0x2110"

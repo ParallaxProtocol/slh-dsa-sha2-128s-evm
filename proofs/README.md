@@ -63,6 +63,10 @@ or `make proofs` from the repository root. CI runs both.
   against a separate ABI specification.
 - **Gas.** A hash call is taken to succeed, as the header argues; how much
   gas the verifier needs is measured (`VERIFY_GAS_BOUND`), not proved.
+- **The compiler.** The proofs reason about the Yul, and about the chains'
+  `verbatim` bytecode. That solc compiles the rest faithfully is trusted,
+  not proved. The deployed code is checked by the tests, the harness, and
+  the symbolic checks (`test/symbolic`).
 - **The generator.** `yul2lean.py` is trusted to translate the Yul it
   accepts faithfully: a small parser and one rule per builtin, refusing
   anything else. It is short enough to review whole.

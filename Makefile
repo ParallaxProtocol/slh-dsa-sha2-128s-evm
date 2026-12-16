@@ -1,4 +1,4 @@
-.PHONY: all tools build test test-ci check-opcodes check-chains test-copies proofs diff clean
+.PHONY: all tools build test test-ci check-opcodes check-chains test-copies proofs symbolic diff clean
 
 all: build test
 
@@ -35,6 +35,13 @@ test-copies:
 proofs:
 	python3 -I proofs/yul2lean.py
 	cd proofs && lake build
+
+# Symbolic checks of the deployed code (test/symbolic, needs halmos 0.3.3),
+# through script/halmos_sha256.py, run by the Python halmos is installed in.
+HALMOS_PYTHON ?= $(shell sed -n '1s/^\#!\([^ ]*\).*/\1/p' "$$(command -v halmos)")
+symbolic: build tools
+	FOUNDRY_PROFILE=halmos $(HALMOS_PYTHON) -I script/halmos_sha256.py --root . \
+		--forge-build-out out-halmos --ffi --match-contract SymbolicTest
 
 # The differential and coverage harness (harness/, needs Rust): the deployed
 # code against RustCrypto, OpenSSL, circl and Everleaf, mutated inputs, and

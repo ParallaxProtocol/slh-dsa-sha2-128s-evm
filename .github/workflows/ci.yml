@@ -79,6 +79,34 @@ jobs:
           name: harness-findings
           path: harness/out/
 
+  symbolic:
+    name: Symbolic checks of the deployed code (halmos)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.2.3
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: tools/pqsign/go.sum
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # script/halmos_sha256.py patches this version's internals
+      - name: Install halmos
+        run: pip install halmos==0.3.3
+
+      - name: Symbolic checks
+        run: make symbolic
+
   proofs:
     name: Lean proofs of the verifier's arithmetic and memory layout
     runs-on: ubuntu-latest
