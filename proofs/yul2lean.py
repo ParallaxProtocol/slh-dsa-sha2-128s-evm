@@ -27,6 +27,11 @@ string and hex literals). What model.txt can name, and how it becomes Lean:
     NAME[N](P, ...) := F let V #A..B[/S]  (likewise for the others)
         the same for occurrences A..B (every Sth), as a function of an
         index i < N.
+    NAME(P, ...) := F ops (start[@K] | let V [#N]) (.. | ..<) let W [#M]
+        straight-line memory code as Layout.Op (OpsTranslator), from the
+        first statement of the block holding the end (the Kth such block in
+        source order) or the one named, to the one named or (..<) just
+        before it.
     NAME(P, ...) := F span let V [#N] .. assign W [#M]
         consecutive lets and assignments of one block, from the first named
         to the second, as one definition returning the last one's variable.
@@ -438,7 +443,8 @@ def lean_params(params, uses):
 
 SPAN = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\((?P<params>[^)]*)\)\s*:=\s*(?P<scope>\w+)\s+span\s+
-        (?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?\s*\.\.\s*(?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
+        (?:(?P<start>start)(?:@(?P<startn>\d+))?|(?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?)\s*(?P<dots>\.\.<?)\s*
+        (?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
     re.X,
 )
 
@@ -458,7 +464,8 @@ def blocks(block):
 
 OPS = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\((?P<params>[^)]*)\)\s*:=\s*(?P<scope>\w+)\s+ops\s+
-        (?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?\s*\.\.\s*(?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
+        (?:(?P<start>start)(?:@(?P<startn>\d+))?|(?P<k1>let|assign)\s+(?P<v1>\w+)(?:\s+\#(?P<o1>\d+))?)\s*(?P<dots>\.\.<?)\s*
+        (?P<k2>let|assign)\s+(?P<v2>\w+)(?:\s+\#(?P<o2>\d+))?\s*$""",
     re.X,
 )
 
@@ -469,8 +476,15 @@ class OpsTranslator:
 
         mstore(A, X)                      storeX A
         mstore(A, mload(B))               copy A B      (A may be sub(N, h) or add(N, h))
+        mstore(A, calldataload(add(s, N)))  cdcopy A N 32
+        mstore(A, calldataload(C))        cdcopyAt A C 32
         mstore(A, E)                      store A E     (E a word expression of the parameters)
         calldatacopy(A, add(s, N), L)     cdcopy A N L
+        calldatacopy(A, C, L)             cdcopyAt A C L
+
+    Elsewhere than a copy's source in the signature, an address or a length
+    may be a word expression of the parameters, taken as its Nat
+    (`toNat` of the EVM's wrapping arithmetic).
         let X := E                        setX E
         X := shr(1, X)                    shr1
         let h := and(X, 16), h := ...     (h is and(X, 16) wherever it is read)
@@ -508,12 +522,24 @@ class OpsTranslator:
             raise YulError(f"line {line}: stores {sorted(fv - self.params)}, not parameters")
         return self.t.e(e)
 
+    def nat(self, e, line):
+        """A number, or a word expression of the parameters as its Nat
+        (`toNat` of the EVM's wrapping word arithmetic)."""
+        if e[0] == "num":
+            return f"{e[1]:#x}"
+        return f"(({self.value(e, line)}).toNat)"
+
     def hash(self, c):
         _, f, a, line = c
         if f != "staticcall" or len(a) != 6 or a[0] != ("call", "gas", [], a[0][3] if a[0][0] == "call" else None) or a[1][:2] != ("num", 2):
             raise YulError(f"line {line}: a call that isn't staticcall(gas(), 2, ...)")
         inp = 0 if a[2][0] == "call" and a[2][1] == "callvalue" else self.num(a[2], f"line {line} input")
-        n = self.num(a[3], f"line {line} length")
+        if a[3][0] == "call" and a[3][1] == "add" and a[3][2][0][0] == "num" and a[3][2][1][0] == "var" \
+                and a[3][2][1][1] in self.params:
+            # a length of N plus a parameter (H_msg's 48 + mLen)
+            n = f"({a[3][2][0][1]} + {a[3][2][1][1]}.toNat)"
+        else:
+            n = self.num(a[3], f"line {line} length")
         out = self.addr(a[4])
         m = 32 if a[5][0] == "call" and a[5][1] == "returndatasize" else self.num(a[5], f"line {line} output length")
         return f".hash {inp:#x} {n} {out} {m}"
@@ -554,15 +580,24 @@ class OpsTranslator:
                     a, v = c[2]
                     if v == ("var", "X"):
                         out.append(f".storeX {self.num(a, f'line {line}'):#x}")
+                    elif v[0] == "call" and v[1] == "calldataload" and (v[2][0] == ("var", "s") or (
+                            v[2][0][0] == "call" and v[2][0][1] == "add" and v[2][0][2][0] == ("var", "s"))):
+                        # 32 bytes of calldata at s + N: the copy calldatacopy makes
+                        off = 0 if v[2][0] == ("var", "s") else self.num(v[2][0][2][1], f"line {line}")
+                        out.append(f".cdcopy {self.nat(a, line)} {off} 32")
+                    elif v[0] == "call" and v[1] == "calldataload":
+                        # 32 bytes of calldata at an absolute offset
+                        out.append(f".cdcopyAt {self.nat(a, line)} {self.nat(v[2][0], line)} 32")
                     elif v[0] == "call" and v[1] == "mload":
                         out.append(f".copy {self.addr(a)} {self.num(v[2][0], f'line {line}'):#x}")
                     else:
-                        out.append(f".store {self.num(a, f'line {line}'):#x} {self.value(v, line)}")
+                        out.append(f".store {self.nat(a, line)} {self.value(v, line)}")
                 elif c[1] == "calldatacopy":
                     d, src, n = c[2]
-                    if not (src[0] == "call" and src[1] == "add" and src[2][0] == ("var", "s")):
-                        raise YulError(f"line {line}: calldatacopy from {src}, not add(s, N)")
-                    out.append(f".cdcopy {self.num(d, 'dst'):#x} {self.num(src[2][1], 'src')} {self.num(n, 'len')}")
+                    if src[0] == "call" and src[1] == "add" and src[2][0] == ("var", "s") and src[2][1][0] == "num":
+                        out.append(f".cdcopy {self.nat(d, line)} {self.num(src[2][1], 'src')} {self.nat(n, line)}")
+                    else:
+                        out.append(f".cdcopyAt {self.nat(d, line)} {self.nat(src, line)} {self.nat(n, line)}")
                 elif c[1] == "pop" and c[2][0][0] == "call":
                     out.append(self.hash(c[2][0]))
                 else:
@@ -609,13 +644,23 @@ def generate():
             def ok(b, k, v, o):
                 h = hits(b, k, v)
                 return len(h) > int(o) if o is not None else len(h) == 1
-            cands = [b for b in blocks(scope) if ok(b, op.group("k1"), op.group("v1"), op.group("o1"))
-                     and ok(b, op.group("k2"), op.group("v2"), op.group("o2"))]
+            if op.group("start"):
+                # from the first statement of the block holding the end (the
+                # Nth such block in source order, with start@N)
+                cands = [b for b in blocks(scope) if ok(b, op.group("k2"), op.group("v2"), op.group("o2"))]
+                if op.group("startn") is not None:
+                    cands = cands[int(op.group("startn")):int(op.group("startn")) + 1]
+            else:
+                cands = [b for b in blocks(scope) if ok(b, op.group("k1"), op.group("v1"), op.group("o1"))
+                         and ok(b, op.group("k2"), op.group("v2"), op.group("o2"))]
             if len(cands) != 1:
                 raise YulError(f"model.txt: {line}: {len(cands)} blocks hold both ends")
             top = cands[0][2]
-            i1 = hits(cands[0], op.group("k1"), op.group("v1"))[int(op.group("o1") or 0)]
+            i1 = 0 if op.group("start") else hits(cands[0], op.group("k1"), op.group("v1"))[int(op.group("o1") or 0)]
             i2 = hits(cands[0], op.group("k2"), op.group("v2"))[int(op.group("o2") or 0)]
+            if op.group("dots") == "..<":
+                # up to the end, not it
+                i2 -= 1
             ot = OpsTranslator(known, params)
             items = ot.stmts(top[i1:i2 + 1], [])
             vals = [p for p in params if p != "s"]

@@ -24,32 +24,6 @@ def read (n : Nat) (mem : BitVec (8 * n)) (p k : Nat) : BitVec (8 * k) :=
   (mem >>> (8 * (n - p - k))).setWidth (8 * k)
 
 /-!
-## H_msg's input
-
-    mstore(0x7fe, calldataload(s))                       -- R, then 16 more bytes
-    mstore(0x80e, pk)                                    -- over those: PK.seed, PK.root
-    staticcall(..., 0x7fe, add(48, mLen), 0x81e, 32)    -- reads R ‖ PK.seed ‖ PK.root ‖ M'
-    mstore(0x83e, 0)
-    staticcall(..., 0x7fe, 68, 0x7fe, 32)               -- reads R ‖ PK.seed ‖ inner ‖ 0^4
-
-with M' already at 0x82e (the dispatch writes it first). The window is
-0x7fe..0x87e, 128 bytes.
--/
-
-theorem hmsg_inputs (mem : BitVec 1024) (sig0 pk inner : BitVec 256) :
-    let r : BitVec 128 := sig0.extractLsb' 128 128
-    let m1 := write 128 mem 0 32 sig0
-    let m2 := write 128 m1 16 32 pk
-    let m3 := write 128 m2 32 32 inner
-    let m4 := write 128 m3 64 32 0
-    -- the first hash reads R ‖ PK.seed ‖ PK.root, then M' as it was
-    read 128 m2 0 48 = r ++ pk ∧ read 128 m2 48 80 = read 128 mem 48 80 ∧
-    -- the second reads R ‖ PK.seed ‖ inner ‖ toByte(0, 4)
-    read 128 m4 0 68 = r ++ pk.extractLsb' 128 128 ++ inner ++ (0 : BitVec 32) := by
-  simp only [read, write, Nat.reduceMul, Nat.reduceSub, Nat.reduceAdd]
-  bv_decide
-
-/-!
 ## The root comparison
 
 `ok := eq(shr(128, mload(0x56)), and(pk, 0xff..ff))` (Model.rootOk) is 1

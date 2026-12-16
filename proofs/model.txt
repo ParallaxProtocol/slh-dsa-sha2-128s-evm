@@ -47,3 +47,11 @@ forsOps(s, pk, md, idxTree, idxLeaf) := slhVerify ops let seedWord .. let f
 -- A hypertree layer's authentication path as memory operations (Layout.lean):
 -- from tw to the call into 0x56, after the layer's chains
 authOps(lb, leaf) := slhVerify ops let tw .. assign f #35
+
+-- H_msg as memory operations (HmsgLayout.lean): slhVerify's first lines,
+-- up to reading the digest
+hmsgOps(s, pk, mLen) := slhVerify ops start ..< let dg
+
+-- M' as verify's dispatch lays it out at 0x82e (HmsgLayout.lean): the
+-- start of its `if go` block, up to setting the key
+mprimeOps(cLen, kOff) := runtime ops start@0 ..< assign key

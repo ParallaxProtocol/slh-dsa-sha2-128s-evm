@@ -9,3 +9,4 @@ import VerifierProofs.Ops
 import VerifierProofs.Layout
 import VerifierProofs.FipsLayout
 import VerifierProofs.AuthLayout
+import VerifierProofs.HmsgLayout

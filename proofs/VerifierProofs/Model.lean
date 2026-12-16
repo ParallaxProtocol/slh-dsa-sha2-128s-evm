@@ -999,25 +999,25 @@ def forsOpsSeg0 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
    .store 0x1ec (fb ||| (0xb00000000 : BitVec 256)),
    .store 0x23c seedWord,
    .store 0x272 (fb ||| (0xc00000000 : BitVec 256)),
-   .cdcopy 0x7fe 16 832]
+   .cdcopy 0x7fe 16 0x340]
 
 /-- slhVerify: the operations between blocks, run 1 (1). -/
 def forsOpsSeg1 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
   let seedWord := ((pk >>> 128) <<< 128)
   let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
-  [.cdcopy 0x7fe 848 832]
+  [.cdcopy 0x7fe 848 0x340]
 
 /-- slhVerify: the operations between blocks, run 2 (1). -/
 def forsOpsSeg2 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
   let seedWord := ((pk >>> 128) <<< 128)
   let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
-  [.cdcopy 0x7fe 1680 624]
+  [.cdcopy 0x7fe 1680 0x270]
 
 /-- slhVerify: the operations between blocks, run 3 (1). -/
 def forsOpsSeg3 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
   let seedWord := ((pk >>> 128) <<< 128)
   let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
-  [.cdcopy 0x7fe 2304 624]
+  [.cdcopy 0x7fe 2304 0x270]
 
 /-- slhVerify: the operations between blocks, run 4 (2). -/
 def forsOpsSeg4 (pk md idxTree idxLeaf : BitVec 256) : List Layout.Op :=
@@ -1102,5 +1102,27 @@ def authOpsSeg0 (lb leaf : BitVec 256) : List Layout.Op :=
 /-- slhVerify: lines 1272..1321, as memory operations (47), its blocks apart. -/
 def authOps (lb leaf : BitVec 256) : List Layout.Op :=
   authOpsSeg0 lb leaf
+
+/-- slhVerify: the operations between blocks, run 0 (5). -/
+def hmsgOpsSeg0 (pk mLen : BitVec 256) : List Layout.Op :=
+  [.cdcopy 0x7fe 0 32,
+   .store 0x80e pk,
+   .hash 0x7fe (48 + mLen.toNat) (.lit 0x81e) 32,
+   .store 0x83e (0 : BitVec 256),
+   .hash 0x7fe 68 (.lit 0x7fe) 32]
+
+/-- slhVerify: lines 204..208, as memory operations (5), its blocks apart. -/
+def hmsgOps (pk mLen : BitVec 256) : List Layout.Op :=
+  hmsgOpsSeg0 pk mLen
+
+/-- runtime: the operations between blocks, run 0 (3). -/
+def mprimeOpsSeg0 (cLen kOff : BitVec 256) : List Layout.Op :=
+  [.store 0x82e (cLen <<< 240),
+   .cdcopyAt 0x830 (((kOff + (32 : BitVec 256))).toNat) ((cLen).toNat),
+   .cdcopyAt ((((0x830 : BitVec 256) + cLen)).toNat) 0x24 32]
+
+/-- runtime: lines 145..147, as memory operations (3), its blocks apart. -/
+def mprimeOps (cLen kOff : BitVec 256) : List Layout.Op :=
+  mprimeOpsSeg0 cLen kOff
 
 end Model

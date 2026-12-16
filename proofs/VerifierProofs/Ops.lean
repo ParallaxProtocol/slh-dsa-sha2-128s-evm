@@ -31,6 +31,8 @@ inductive Op where
   | store (a : Nat) (v : BitVec 256)
   /-- `calldatacopy(dst, add(s, off), len)` -/
   | cdcopy (dst off len : Nat)
+  /-- `calldatacopy(dst, src, len)`, `src` an absolute calldata offset -/
+  | cdcopyAt (dst src len : Nat)
   /-- `let X := v` -/
   | setX (v : BitVec 256)
   /-- `X := shr(1, X)`, also after a hash call -/
@@ -58,6 +60,7 @@ def step (H : List Byte → List Byte) (cd : Mem) (s : Nat) (st : St) : Op → S
   | .copy d src => { st with mem := wr st.mem (d.at st.X) (rd st.mem src 32) }
   | .store a v => { st with mem := wr st.mem a (bytes v) }
   | .cdcopy d off len => { st with mem := wr st.mem d (rd cd (s + off) len) }
+  | .cdcopyAt d src len => { st with mem := wr st.mem d (rd cd src len) }
   | .setX v => { st with X := v }
   | .shr1 => { st with X := st.X >>> 1 }
   | .hash i n o k =>
