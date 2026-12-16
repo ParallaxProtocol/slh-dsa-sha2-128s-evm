@@ -33,7 +33,7 @@ jobs:
       - name: Format
         run: forge fmt --check
 
-      - name: Tests, opcode gate, chain template, instance check, test copies
+      - name: Tests, opcode gate, chain template, ACVP source, test copies
         run: make test-ci
 
       - name: Reproducible build
@@ -62,15 +62,31 @@ jobs:
           cache-dependency-path: tools/pqsign/go.sum
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       # the OpenSSL the harness builds from source is most of its build
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: harness
 
+      - name: Format and lints
+        working-directory: harness
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets -- -D warnings
+
       # a new seed each run, printed in the report; a finding is saved with it
       - name: Harness
         run: make diff DIFF_ARGS="--keys 96 --seed ${{ github.run_id }}"
+
+      # each of 150 one-byte copies of the verifier must draw a finding
+      - name: Mutation score
+        run: make mutation-score
+
+      # every amount of gas, to a few inputs, fails or answers right
+      - name: Gas sweep
+        run: make gas-sweep DIFF_ARGS="--seed ${{ github.run_id }}"
 
       - name: Findings
         if: failure()
@@ -107,6 +123,10 @@ jobs:
       - name: Symbolic checks
         run: make symbolic
 
+      # each verifier copy there must fail a symbolic check
+      - name: Symbolic checks' mutants
+        run: make symbolic-mutants
+
   proofs:
     name: Lean proofs of the verifier's arithmetic and memory layout
     runs-on: ubuntu-latest
@@ -127,3 +147,7 @@ jobs:
 
       - name: Proofs
         run: lake build
+
+      # no sorry, and no axiom but Lean's and bv_decide's, in any theorem
+      - name: Axioms
+        run: lake env lean Axioms.lean

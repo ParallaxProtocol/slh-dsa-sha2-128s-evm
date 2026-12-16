@@ -29,9 +29,12 @@ the proofs then hold of the new code or fail.
 ```sh
 python3 -I yul2lean.py   # regenerates VerifierProofs/Model.lean (--check: fails if stale)
 lake build               # needs elan; the toolchain is pinned in lean-toolchain
+lake env lean Axioms.lean # every theorem: no sorry, no axiom but Lean's and bv_decide's
 ```
 
-or `make proofs` from the repository root. CI runs both.
+or `make proofs` from the repository root. CI runs all three. `lake build`
+only warns of a `sorry`; `Axioms.lean` fails on one, and on any axiom
+the proofs declare.
 
 | File                          | What it proves                                                                                                                                                                                                                                                                                                                                                  |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

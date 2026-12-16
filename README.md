@@ -69,7 +69,9 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
 ## How it's tested
 
 - **NIST**: every SLH-DSA-SHA2-128s ACVP vector without a pre-hash, sigVer
-  and sigGen (56), through `verifyInternal` (`testdata/acvp-sha2-128s.json.gz`).
+  and sigGen (56), through `verifyInternal` (`testdata/acvp-sha2-128s.json.gz`,
+  which CI checks is what `testdata/extract_acvp.py` makes from the vectors
+  the pinned circl ships).
 - **Three other implementations**: signatures from
   [circl](https://github.com/cloudflare/circl) (through `tools/pqsign` and
   `vm.ffi`, over random keys, digests and randomizers), from OpenSSL
@@ -138,7 +140,10 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   `--mutation-score N` checks the harness itself: N copies of the verifier,
   each one byte changed (a constant, or an opcode swapped for a kin), must
   each draw a finding from a short pass that the unchanged code passes
-  clean; it lists the survivors.
+  clean; it lists the survivors, and fails if there are any. CI runs 150
+  copies at a fixed seed (`make mutation-score`) and the gas sweep
+  (`make gas-sweep`), and requires the harness to pass `cargo fmt` and
+  `clippy`.
 - **Symbolic checks** (`test/symbolic`, halmos): the deployed code, every
   calldata byte a check doesn't fix symbolic, every call a STATICCALL.
   For `verify` and `verifyInternal`, at several layouts (the arguments in
@@ -154,9 +159,10 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   reverts. halmos leaves SHA-256 uninterpreted even on a concrete input;
   `script/halmos_sha256.py` computes it there, and fixes halmos 0.3.3's
   width for a symbolic input. Each verifier copy with one decoding rule
-  loosened, or the root comparison one bit short, fails a check. The only
-  one that passes drops the key offset's 2^32 bound, which doesn't change
-  the answer: a wrapped offset reads a length that is refused.
+  loosened, or the root comparison one bit short, fails a check (CI runs
+  them, `script/symbolic-mutants.sh`). The only one that passes drops the
+  key offset's 2^32 bound, which doesn't change the answer: a wrapped
+  offset reads a length that is refused.
 - **Lean 4 proofs** (`proofs/`): for any hash function, the verifier's
   runtime code returns what its ABI promises in FIPS 205's terms:
   `verify` 0x024ad318 exactly when its arguments decode and slh_verify
@@ -191,10 +197,13 @@ needed for SLH-DSA), the symbolic checks halmos 0.3.3.
 ```sh
 git clone --recursive <this repository>
 make test      # builds tools/bin/pqsign, runs forge test
-make test-ci   # CI: more fuzzing, opcode gate, chain template, test copies current
-make proofs    # the Lean model generated from the Yul, then the proofs
+make test-ci   # CI: more fuzzing, opcode gate, chain template, ACVP source, test copies current
+make proofs    # the Lean model generated from the Yul, the proofs, then their axioms
 make symbolic  # halmos over the deployed code
+make symbolic-mutants  # each verifier copy in script/symbolic-mutants.sh fails a symbolic check
 make diff      # differential and coverage harness; DIFF_ARGS="--keys 2000 --seed 5" for a longer run
+make mutation-score    # 150 one-byte verifier copies, each must draw a harness finding
+make gas-sweep         # every gas amount to a few inputs fails or answers right
 ```
 
 Forge builds one Yul file per project and can't `new` it:
