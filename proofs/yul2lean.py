@@ -38,6 +38,11 @@ string and hex literals). What model.txt can name, and how it becomes Lean:
         run; word lets and assignments between them (mload reads the
         state); `for` loops of the form `for { let V := 0 } lt(V, N) {..}
         {..}`. Anything else, or a section entered mid-way, is refused.
+        `program runtime` translates the runtime code whole, to its return
+        data or a revert: also `if`, `switch`, `return`, `revert(0, 0)`,
+        single memory statements, calls of translated functions (and of
+        programs, their state passed on), and a statement model.txt names
+        becomes that definition.
     NAME(P, ...) := F span let V [#N] .. assign W [#M]
         consecutive lets and assignments of one block, from the first named
         to the second, as one definition returning the last one's variable.
@@ -336,6 +341,15 @@ def lit(n, text=None):
     return f"({text if text else (f'0x{n:x}' if n >= 10 else n)} : BitVec 256)"
 
 
+# what each translated function reads besides its parameters (cd, mem, cds)
+KNOWN_USES = {}
+
+# single statements (and spans' last ones) model.txt names: (kind, variable,
+# line) -> (Lean name, parameters, what it reads); a program binds the
+# variable to that definition there
+VALUE_DEFS = {}
+
+
 class Translator:
     def __init__(self, known):
         self.known = known  # Yul function name -> Lean name, for calls
@@ -392,8 +406,16 @@ class Translator:
                 raise YulError(f"line {line}: verbatim_0i_1o that isn't a PUSH32")
             return lit(int(m.group(1), 16), "0x" + m.group(1))
         if f in self.known:
-            return f"({self.known[f]} {' '.join(self.e(y) for y in a)})"
+            # a translated function: the calldata, memory and calldata size
+            # it reads come first, as its definition takes them
+            ln = self.known[f]
+            pre = [self.use_arg(u) for u in ("cd", "mem", "cds") if u in KNOWN_USES.get(ln, ())]
+            return f"({ln} {' '.join(pre + [self.e(y) for y in a])})"
         raise YulError(f"line {line}: {f} has no translation")
+
+    def use_arg(self, u):
+        self.uses.add(u)
+        return u
 
     def body(self, block, rets, indent="  "):
         """A function body of lets, assignments and ifs, as nested Lean lets."""
@@ -638,16 +660,36 @@ class OpsTranslator:
 
 PROGRAM = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:=\s*program\s+(?P<fn>\w+)\s*$")
 
+# functions translated as programs: Yul name -> (Lean name, the extra
+# words it takes before the state: cds, cv)
+PROGRAMS = {}
+
 
 class ProgExpr(Translator):
-    """A word expression inside a program: mload reads the state's memory."""
+    """A word expression inside a program: mload reads the state's memory,
+    calldataload the calldata (bytes, `cd`), calldatasize is `cds` and
+    callvalue `cv`."""
 
     def e(self, x):
         if x[0] == "call" and x[1] == "mload":
             return f"(Layout.mword st.mem {self.e(x[2][0])})"
-        if x[0] == "call" and x[1] in ("calldataload", "calldatasize"):
-            raise YulError(f"line {x[3]}: {x[1]} in a program's value")
+        if x[0] == "call" and x[1] == "calldataload":
+            return f"(Layout.mword cd {self.e(x[2][0])})"
+        if x[0] == "call" and x[1] == "calldatasize":
+            self.uses.add("cds")
+            return "cds"
+        if x[0] == "call" and x[1] == "callvalue":
+            self.uses.add("cv")
+            return "cv"
         return super().e(x)
+
+    def use_arg(self, u):
+        if u == "cd":
+            return "(Layout.mword cd)"
+        if u == "mem":
+            return "(Layout.mword st.mem)"
+        self.uses.add(u)
+        return u
 
 
 def assigned_names(block, out):
@@ -773,6 +815,160 @@ class ProgTranslator:
         return [f"{ind}let {v} := (0 : BitVec 256)",
                 f"{ind}let (st, {tup}) := {lname} H cd s{''.join(' ' + w for w in outer)} {n} st {' '.join(carried)}"]
 
+
+    # ---- Control flow, for the runtime's dispatch ----
+
+    def terminates(self, block):
+        """Whether a block always ends in return or revert."""
+        if not block[2]:
+            return False
+        last = block[2][-1]
+        if last[0] == "expr" and last[2][0] == "call" and last[2][1] in ("return", "revert"):
+            return True
+        if last[0] == "switch":
+            cases = last[3]
+            return any(c is None for c, _ in cases) and all(self.terminates(b) for _, b in cases)
+        return False
+
+    def call_program(self, x, ind, scope):
+        """`v := f(...)` or `let v := f(...)` for a function translated as a
+        program: its state and return value."""
+        f = x[3]
+        name, extra = PROGRAMS[f[1]]
+        args = " ".join(self.expr(a) for a in f[2])
+        v = x[2][0]
+        if x[0] == "let":
+            scope.add(v)
+        return [f"{ind}let (st, {v}) := {name} H cd{''.join(' ' + w for w in extra)} st {args}"]
+
+    def mem_op(self, x, scope):
+        """A memory statement outside the sections, as one Layout.Op."""
+        ot = OpsTranslator(self.known, list(scope), self.name)
+        ot.t = ProgExpr(self.known)
+        ops = ot.stmts([x], [])
+        if len(ops) != 1 or isinstance(ops[0], tuple):
+            raise YulError(f"line {x[1]}: a memory statement that isn't one operation")
+        return ops[0]
+
+    def tr(self, items, ind, scope, end):
+        """Lean lines for the statements `items` ((block, index) pairs, those
+        after them included), the last line an expression: `end` if they
+        run off their end."""
+        lines, k = [], 0
+        scope = set(scope)
+        while k < len(items):
+            block, i = items[k]
+            x = block[2][i]
+            sec = self.section_at(block, i)
+            if sec:
+                for v in sec["vals"]:
+                    if v not in scope:
+                        raise YulError(f"section {sec['name']}: {v} isn't bound where it runs")
+                lines.append(f"{ind}let st := Layout.run H cd 0 st ({sec['name']} {' '.join(sec['vals'])})")
+                for l in sec["lets"]:
+                    lines.append(ind + l.strip())
+                    scope.add(l.split()[1])
+                k += 1
+                while k < len(items) and items[k][0] is block and items[k][1] <= sec["i2"]:
+                    k += 1
+                continue
+            k += 1
+            if x[0] == "function":
+                continue
+            if x[0] in ("let", "assign"):
+                names, val = x[2], x[3]
+                if "f" in names:
+                    raise YulError(f"line {x[1]}: the flag f outside a section")
+                if x[0] == "assign" and any(n not in scope for n in names):
+                    raise YulError(f"line {x[1]}: {names} assigned but not bound")
+                if val is not None and val[0] == "call" and val[1] in PROGRAMS:
+                    if len(names) != 1:
+                        raise YulError(f"line {x[1]}: a program's call binds one name")
+                    lines += self.call_program(x, ind, scope)
+                    continue
+                vd = VALUE_DEFS.get((x[0], names[0], x[1])) if len(names) == 1 else None
+                if vd and all(p in scope for p in vd[1]):
+                    # the definition model.txt names for this statement
+                    pe = ProgExpr(self.known)
+                    pre = [pe.use_arg(u) for u in ("cd", "mem", "cds") if u in vd[2]]
+                    self.expr(val)  # still checked as a value
+                    lines.append(f"{ind}let {names[0]} := (Model.{vd[0]} {' '.join(pre + vd[1])})")
+                elif len(names) == 1:
+                    v = self.expr(val) if val is not None else lit(0)
+                    lines.append(f"{ind}let {names[0]} := {v}")
+                elif val is not None and val[0] == "call" and val[1] in self.known:
+                    lines.append(f"{ind}let ({', '.join(names)}) := {self.expr(val)}")
+                elif val is None:
+                    for n in names:
+                        lines.append(f"{ind}let {n} := {lit(0)}")
+                else:
+                    raise YulError(f"line {x[1]}: several names from {val}")
+                if x[0] == "let":
+                    scope |= set(names)
+                continue
+            if x[0] == "if":
+                c = self.expr(x[2])
+                body = [(x[3], j) for j in range(len(x[3][2]))]
+                if self.terminates(x[3]):
+                    lines.append(f"{ind}if {c} ≠ 0 then")
+                    lines += self.tr(body, ind + "  ", scope, end)
+                    lines.append(f"{ind}else")
+                    lines += self.tr(items[k:], ind + "  ", scope, end)
+                    return lines
+                # an if that falls through: what it assigns (and the state)
+                # comes out of it
+                outs = [n for n in dict.fromkeys(assigned_names(x[3], [])) if n in scope and n != "f"]
+                tup = "(" + ", ".join(["st"] + outs) + ")" if outs else "st"
+                lines.append(f"{ind}let {tup} := if {c} ≠ 0 then (")
+                lines += self.tr(body, ind + "    ", scope, tup)
+                lines.append(f"{ind}  ) else {tup}")
+                continue
+            if x[0] == "switch":
+                subj = self.expr(x[2])
+                first = True
+                default = None
+                for c, b in x[3]:
+                    if c is None:
+                        default = b
+                        continue
+                    if c[0] != "num":
+                        raise YulError(f"line {x[1]}: a case that isn't a number")
+                    lines.append(f"{ind}{'if' if first else 'else if'} {subj} = {lit(c[1], c[2])} then")
+                    first = False
+                    lines += self.tr([(b, j) for j in range(len(b[2]))] + items[k:], ind + "  ", scope, end)
+                lines.append(f"{ind}else")
+                rest = ([(default, j) for j in range(len(default[2]))] if default else []) + items[k:]
+                lines += self.tr(rest, ind + "  ", scope, end)
+                return lines
+            if x[0] == "expr" and x[2][0] == "call":
+                c = x[2]
+                if c[1] in ("return", "revert"):
+                    a, n = c[2]
+                    if c[1] == "revert":
+                        if a != ("num", 0, "0") or n != ("num", 0, "0"):
+                            raise YulError(f"line {x[1]}: a revert with data")
+                        lines.append(f"{ind}Layout.Out.revert")
+                    else:
+                        lines.append(f"{ind}Layout.Out.ret (Mem.rd st.mem ({self.expr(a)}).toNat ({self.expr(n)}).toNat)")
+                    return lines
+                if c[1] in ("mstore", "mstore8", "calldatacopy"):
+                    lines.append(f"{ind}let st := Layout.run H cd 0 st [{self.mem_op(x, scope)}]")
+                    continue
+            raise YulError(f"line {x[1]}: {x[0]} in a program, outside its sections")
+        lines.append(ind + end)
+        return lines
+
+    def toplevel(self, block):
+        """The runtime code whole: its return data or a revert."""
+        body = self.tr([(block, j) for j in range(len(block[2]))], "  ", set(), "Layout.Out.ret []")
+        text = "\n".join(body)
+        extra = [w for w in ("cds", "cv") if re.search(r"(?<![\w.])" + w + r"(?![\w])", text)]
+        head = [f"/-- The runtime code whole, as its sections, words, calls and control flow: its",
+                f"return data, or a revert. -/",
+                f"def {self.name} (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem)"
+                f"{''.join(' (' + w + ' : BitVec 256)' for w in extra)} (st : Layout.St) : Layout.Out :="]
+        return self.defs + head + body + [""]
+
     def function(self, f):
         _, line, fname, params, rets, body = f
         if len(rets) != 1:
@@ -784,6 +980,7 @@ class ProgTranslator:
         body_lines, _ = self.stmts(body, "  ", scope)
         lines += body_lines
         lines.append(f"  (st, {rets[0]})")
+        PROGRAMS[fname] = (self.name, [])
         head = [f"/-- `function {fname}` (line {line}) whole, as its sections, words and loop: the",
                 f"state it leaves and its return value. -/",
                 f"def {self.name} (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (st : Layout.St)"
@@ -814,6 +1011,9 @@ def generate():
             continue
         pm = PROGRAM.match(line)
         if pm:
+            if pm.group("fn") == "runtime":
+                out += ProgTranslator(known, sections, pm.group("name")).toplevel(runtime)
+                continue
             f = fns.get(pm.group("fn"))
             if f is None:
                 raise YulError(f"model.txt: no function {pm.group('fn')}")
@@ -944,6 +1144,7 @@ def generate():
                 body.append(f"  let {st[2][0]} := {t.e(st[3])}")
                 bound.add(st[2][0])
             body.append(f"  {run[-1][2][0]}")
+            VALUE_DEFS[(run[-1][0], run[-1][2][0], run[-1][1])] = (name, params, set(t.uses))
             out.append(f"/-- {sp.group('scope')}: lines {run[0][1]}..{run[-1][1]}, as one. -/")
             out.append(f"def {name} {lean_params(params, t.uses)} : BitVec 256 :=")
             out += body
@@ -968,6 +1169,7 @@ def generate():
             out += init + body
             out.append("")
             known[f[2]] = name
+            KNOWN_USES[name] = set(t.uses)
             continue
         scope = scopes.get(m.group("scope"))
         if scope is None:
@@ -1006,6 +1208,8 @@ def generate():
             out.append("  | _ => 0")
         else:
             at, term = terms[0]
+            if m.group("kind") in ("let", "assign"):
+                VALUE_DEFS[(m.group("kind"), m.group("key"), at)] = (name, params, uses)
             out.append(f"/-- {what}{f' #{a}' if a else ''} (line {at}). -/")
             out.append(f"def {name} {ps} : BitVec 256 :=")
             out.append(f"  {term}")

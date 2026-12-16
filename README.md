@@ -129,9 +129,12 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   each one byte changed (a constant, or an opcode swapped for a kin), must
   each draw a finding from a short pass that the unchanged code passes
   clean; it lists the survivors.
-- **Lean 4 proofs** (`proofs/`): the verifier's `slhVerify` returns 1
-  exactly when FIPS 205's slh_verify_internal, written from the standard,
-  accepts, for any hash function (`Compose.slhVerify_fips`). Under it, the
+- **Lean 4 proofs** (`proofs/`): for any hash function, the verifier's
+  runtime code returns what its ABI promises in FIPS 205's terms:
+  `verify` 0x024ad318 exactly when its arguments decode and slh_verify
+  (Algorithm 24, written from the standard) accepts, else 0xffffffff;
+  `verifyInternal` 1 exactly when slh_verify_internal accepts
+  (`Dispatch.lean`, on `Compose.slhVerify_fips`). Under it, the
   verifier's word arithmetic (the WOTS+
   checksum and the chains' entry offsets, the digest's fields, the FORS and
   authentication-path indices, every compressed address, `H_msg`'s inputs,

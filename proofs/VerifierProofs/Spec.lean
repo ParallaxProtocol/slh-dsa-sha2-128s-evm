@@ -123,4 +123,11 @@ def slhVerifyInternal (M SIG : List Byte) (pk : BitVec 256) : Bool :=
   let pkF := forsPk Hs sigF (byte dg) seed idxTree idxLeaf
   htVerify Hs pkF sigHT seed root idxTree idxLeaf
 
+/-- **Algorithm 24, slh_verify(M, SIG, ctx, PK)**, pure SLH-DSA: false for
+a context over 255 bytes, else slh_verify_internal over M′ = toByte(0, 1)
+‖ toByte(|ctx|, 1) ‖ ctx ‖ M. -/
+def slhVerify (M SIG ctx : List Byte) (pk : BitVec 256) : Bool :=
+  if ctx.length > 255 then false
+  else slhVerifyInternal Hs ([0, BitVec.ofNat 8 ctx.length] ++ ctx ++ M) SIG pk
+
 end Spec

@@ -68,3 +68,7 @@ mprimeOps(cLen, kOff) := runtime ops start@0 ..< assign key
 -- slhVerify whole (Compose.lean): its sections above, the words between them
 -- and the hypertree loop, every statement covered once
 slhVerifyProg := program slhVerify
+
+-- The runtime code whole (Dispatch.lean): the selector's switch, verify's
+-- decoding and M' (mprimeOps), verifyInternal's, slhVerify, the answer
+runtimeProg := program runtime

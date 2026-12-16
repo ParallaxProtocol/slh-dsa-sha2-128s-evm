@@ -88,6 +88,12 @@ def step (H : List Byte → List Byte) (cd : Mem) (s : Nat) (st : St) : Op → S
       else { st with ok := false }
     | none => { st with ok := false }
 
+/-- How a program ends: `return` with its data (`stop` returns none), or
+`revert`. -/
+inductive Out where
+  | ret (data : List Byte)
+  | revert
+
 /-- `mload(a)`: the word at a. -/
 def mword (m : Mem) (a : BitVec 256) : BitVec 256 := Bytecode.ofBytes (rd m a.toNat 32)
 

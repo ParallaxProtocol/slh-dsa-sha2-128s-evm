@@ -15,3 +15,4 @@ import VerifierProofs.Chains
 import VerifierProofs.ChainLayout
 import VerifierProofs.Spec
 import VerifierProofs.Compose
+import VerifierProofs.Dispatch

@@ -1328,4 +1328,68 @@ def slhVerifyProg (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (st : Lay
   let ok := (Evm.eq ((Layout.mword st.mem (0x56 : BitVec 256)) >>> 128) (pk &&& (0xffffffffffffffffffffffffffffffff : BitVec 256)))
   (st, ok)
 
+/-- The runtime code whole, as its sections, words, calls and control flow: its
+return data, or a revert. -/
+def runtimeProg (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (cds : BitVec 256) (cv : BitVec 256) (st : Layout.St) : Layout.Out :=
+  if cv ≠ 0 then
+    Layout.Out.revert
+  else
+    let sel := ((Layout.mword cd (0 : BitVec 256)) >>> 224)
+    let key := (0 : BitVec 256)
+    let msgLen := (0 : BitVec 256)
+    let sOff := (0 : BitVec 256)
+    let go := (0 : BitVec 256)
+    let no := (0 : BitVec 256)
+    let flip := (1 : BitVec 256)
+    if sel = (0x024ad318 : BitVec 256) then
+      let kRel := (Layout.mword cd (4 : BitVec 256))
+      let sRel := (Layout.mword cd (0x44 : BitVec 256))
+      let kOff := (kRel + (0x24 : BitVec 256))
+      let sOff := (sRel + (0x24 : BitVec 256))
+      let kLen := (Layout.mword cd (kRel + (4 : BitVec 256)))
+      let cLen := (Model.cLen kLen)
+      let go := (Model.verifyDecode (Layout.mword cd) cds)
+      let (st, key, msgLen) := if go ≠ 0 then (
+          let st := Layout.run H cd 0 st (mprimeOps cLen kOff)
+          let key := (Layout.mword cd kOff)
+          let msgLen := (Model.msgLen cLen)
+          (st, key, msgLen)
+        ) else (st, key, msgLen)
+      let no := (0xffffffff00000000000000000000000000000000000000000000000000000000 : BitVec 256)
+      let flip := (0xfdb52ce700000000000000000000000000000000000000000000000000000000 : BitVec 256)
+      let res := (0 : BitVec 256)
+      let (st, res) := if go ≠ 0 then (
+          let (st, res) := slhVerifyProg H cd st key msgLen sOff
+          (st, res)
+        ) else (st, res)
+      let st := Layout.run H cd 0 st [.store 0x0 (no ^^^ (res * flip))]
+      Layout.Out.ret (Mem.rd st.mem ((0 : BitVec 256)).toNat ((32 : BitVec 256)).toNat)
+    else if sel = (0xcc085617 : BitVec 256) then
+      let mOff := (0 : BitVec 256)
+      let (mOff, msgLen) := (bytesArg (Layout.mword cd) cds (0x24 : BitVec 256))
+      let sLen := (0 : BitVec 256)
+      let (sOff, sLen) := (bytesArg (Layout.mword cd) cds (0x44 : BitVec 256))
+      let go := ((Evm.eq sLen (7856 : BitVec 256)) &&& (Evm.lt msgLen (0x10000 : BitVec 256)))
+      let st := if go ≠ 0 then (
+          let st := Layout.run H cd 0 st [.cdcopyAt 0x82e ((mOff).toNat) ((msgLen).toNat)]
+          st
+        ) else st
+      let key := (Layout.mword cd (4 : BitVec 256))
+      let res := (0 : BitVec 256)
+      let (st, res) := if go ≠ 0 then (
+          let (st, res) := slhVerifyProg H cd st key msgLen sOff
+          (st, res)
+        ) else (st, res)
+      let st := Layout.run H cd 0 st [.store 0x0 (no ^^^ (res * flip))]
+      Layout.Out.ret (Mem.rd st.mem ((0 : BitVec 256)).toNat ((32 : BitVec 256)).toNat)
+    else if sel = (0xd8e8010e : BitVec 256) then
+      let (kOff, kLen) := (bytesArg (Layout.mword cd) cds (4 : BitVec 256))
+      let st := Layout.run H cd 0 st [.store 0x0 (Evm.lt (kLen - (32 : BitVec 256)) (256 : BitVec 256))]
+      Layout.Out.ret (Mem.rd st.mem ((0 : BitVec 256)).toNat ((32 : BitVec 256)).toNat)
+    else if sel = (0x9b0b11a2 : BitVec 256) then
+      let st := Layout.run H cd 0 st [.store 0x0 (950000 : BitVec 256)]
+      Layout.Out.ret (Mem.rd st.mem ((0 : BitVec 256)).toNat ((32 : BitVec 256)).toNat)
+    else
+      Layout.Out.revert
+
 end Model
