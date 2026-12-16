@@ -13,3 +13,5 @@ import VerifierProofs.HmsgLayout
 import VerifierProofs.Bytecode
 import VerifierProofs.Chains
 import VerifierProofs.ChainLayout
+import VerifierProofs.Spec
+import VerifierProofs.Compose

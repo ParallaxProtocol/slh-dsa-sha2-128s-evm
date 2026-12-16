@@ -1,16 +1,21 @@
 # Proofs of the verifier's arithmetic and memory layout
 
-Lean 4 proofs that the bit tricks in `../src/SlhDsaSha2_128sVerifier.yul`
-compute what FIPS 205 defines, for every input, each proved by
-`bv_decide`, which reduces the statement to SAT; and that its memory
-sections (H_msg and M′, the FORS trees, each hypertree layer's WOTS+
-chains and authentication path) make exactly FIPS 205's hash calls, for
-any hash function. The tests sample inputs; these cover all of them.
+Lean 4 proofs about `../src/SlhDsaSha2_128sVerifier.yul`, for every input
+and any hash function. The headline is `Compose.slhVerify_fips`: the
+verifier's `slhVerify`, run on the signature and M′ as `verify` and
+`verifyInternal` run it, returns 1 exactly when FIPS 205's
+slh_verify_internal (Algorithm 20, written from the standard in
+`Spec.lean`) accepts, and 0 otherwise. Under it: the bit tricks compute
+what FIPS 205 defines (each proved by `bv_decide`, which reduces the
+statement to SAT), and each memory section (H_msg and M′, the FORS trees,
+each hypertree layer's WOTS+ chains and authentication path) makes exactly
+FIPS 205's hash calls. The tests sample inputs; these cover all of them.
 
 The proofs are about the verifier's own code: `yul2lean.py` parses the Yul
 and translates what `model.txt` names (whole functions, single lines, runs
-of lines, straight-line memory code, and the bytes of the chains'
-`verbatim` blocks) into `VerifierProofs/Model.lean`, with the EVM's
+of lines, straight-line memory code, the bytes of the chains' `verbatim`
+blocks, and `slhVerify` whole, as those sections with the words and the
+loop between them) into `VerifierProofs/Model.lean`, with the EVM's
 semantics where Lean's differ (`VerifierProofs/Evm.lean`), and the EVM's
 semantics for the opcodes the raw bytecode uses (`VerifierProofs/Bytecode.lean`).
 No theorem restates a line of Yul or a byte of bytecode by hand. A change to a modelled line changes the model:
@@ -40,19 +45,22 @@ or `make proofs` from the repository root. CI runs both.
 | `VerifierProofs/FipsLayout.lean` | `fors_fips`: run from memory zero below SIG, with any hash function, the generated FORS code makes exactly Algorithm 17's calls in FIPS 205's terms: for tree i, with x = i · 2^12 + its index from md, F over PK.seed ‖ 0^48 ‖ ADRSc(FORS_TREE, idx_tree, idx_leaf, 0, x) ‖ its secret value, then at each height k, H over PK.seed ‖ 0^48 ‖ ADRSc(FORS_TREE, …, k, x >>> k) ‖ the node below and the authentication node in the order bit k − 1 of x gives, and last T_k over PK.seed ‖ 0^48 ‖ ADRSc(FORS_ROOTS, …) ‖ the 14 roots; the secret values and authentication nodes are the signature's bytes, each node the first 16 bytes of the hash below. |
 | `VerifierProofs/AuthLayout.lean` | `auth_fips`: a hypertree layer's generated authentication-path code (`Model.authOps`) makes exactly Algorithm 11's calls in FIPS 205's terms, for any hash function: T_len over PK.seed ‖ 0^48 ‖ ADRSc(WOTS_PK, layer, tree, leaf) ‖ the 35 chain ends in T, then at each height k = 1..9, H over PK.seed ‖ 0^48 ‖ ADRSc(TREE, layer, tree, k, leaf >>> k) ‖ the node below and authentication node k − 1 in the order bit k − 1 of the leaf gives; the layer's node is left at 0x56. It takes the height buffers' seed, padding and heights as the FORS prefill leaves them. |
 | `VerifierProofs/HmsgLayout.lean` | `hmsg`: the generated `H_msg` code (`Model.hmsgOps`, slhVerify's first lines) makes two SHA-256 calls, over R ‖ PK.seed ‖ PK.root ‖ M′ (R the signature's first 16 bytes, M′ what the dispatch left at 0x82e) and over R ‖ PK.seed ‖ that hash ‖ toByte(0, 4), and the digest it reads back is the second hash, whose first 30 bytes are FIPS 205's H_msg (MGF1-SHA-256's first block), for any hash function. `mprime`: verify's generated dispatch code (`Model.mprimeOps`) leaves exactly M′ = toByte(0, 1) ‖ toByte(\|ctx\|, 1) ‖ ctx ‖ M at 0x82e, ctx and M from calldata. |
+| `VerifierProofs/Spec.lean`    | No theorems: FIPS 205's verification written from the standard, the hash any function: H_msg and F, H, T for SHA2 category 1 (§11.2.1), chain (Algorithm 5), wots_pkFromSig (8), xmss_pkFromSig (11), ht_verify (12), fors_pkFromSig (17), slh_verify_internal (20). |
+| `VerifierProofs/Compose.lean` | `slhVerify_fips`: the generated `slhVerify` (`Model.slhVerifyProg`) returns 1 exactly when `Spec.slhVerifyInternal` accepts (M′ at 0x82e, the signature at s in calldata, the key), 0 otherwise, and runs no failing bytecode, from memory zero below 0x7fe, for any hash function. Built from `fors_spec` and `layer_spec` (the FORS section and a layer leave Algorithm 17's and Algorithm 11's nodes at 0x56), `loop_spec` (the loop is Algorithm 12's), and frame facts checked by evaluation on the generated operations (`fors_after`, `layer_keep`: each section leaves the next the prefixes it assumes). |
 | `VerifierProofs/Memory.lean`  | the root comparison is 1 exactly when all 128 bits of `PK.root` match; `bytesArg` refuses or returns an argument wholly within the calldata; `verify`'s decoding goes on only for keys of 32 to 287 bytes and 7,856-byte signatures within the calldata, the sums not wrapping.                       |
 
 ## What they don't cover
 
-- **The composition.** Each section is proved on its own, from
-  assumptions about the memory it starts with: `fors_fips` from memory
-  zero below SIG, `layer_fips` from W's seed and padding, the height
-  buffers' and T's prefixes as the FORS prefill leaves them, and the
-  node at 0x56 the layer signs. That the verifier runs the sections in
-  order (H_msg, the digest's fields, FORS, the 7 layers with their tree,
-  leaf and signature offset stepping, the root comparison), and that each
-  leaves the next what it assumes, is still to be proved; the tests and
-  the differential harness cover it.
+- **The dispatch.** `slhVerify_fips` is about `slhVerify` as `verify` and
+  `verifyInternal` call it: on memory zero below 0x7fe (the dispatch writes
+  only M′, from 0x82e), with the signature's offset s such that s + 7,856
+  doesn't wrap (as `verify_decode` and `bytes_arg` show of the decoding).
+  `mprime` shows `verify` lays out M′ = 0 ‖ |ctx| ‖ ctx ‖ M. That the
+  runtime code calls slhVerify only so, and turns its result into the
+  answers, is not yet one theorem: the generator doesn't yet translate the
+  dispatch's `switch`. The tests and the harness cover it.
+- **Gas.** A hash call is taken to succeed, as the header argues; how much
+  gas the verifier needs is measured (`VERIFY_GAS_BOUND`), not proved.
 - **The generator.** `yul2lean.py` is trusted to translate the Yul it
   accepts faithfully: a small parser and one rule per builtin, refusing
   anything else. It is short enough to review whole.

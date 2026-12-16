@@ -129,7 +129,10 @@ accounts use `"parallax/account/v1"`, a 51-byte key.
   each one byte changed (a constant, or an opcode swapped for a kin), must
   each draw a finding from a short pass that the unchanged code passes
   clean; it lists the survivors.
-- **Lean 4 proofs** (`proofs/`): the verifier's word arithmetic (the WOTS+
+- **Lean 4 proofs** (`proofs/`): the verifier's `slhVerify` returns 1
+  exactly when FIPS 205's slh_verify_internal, written from the standard,
+  accepts, for any hash function (`Compose.slhVerify_fips`). Under it, the
+  verifier's word arithmetic (the WOTS+
   checksum and the chains' entry offsets, the digest's fields, the FORS and
   authentication-path indices, every compressed address, `H_msg`'s inputs,
   the root comparison, and the decoding's bounds) computes what FIPS 205

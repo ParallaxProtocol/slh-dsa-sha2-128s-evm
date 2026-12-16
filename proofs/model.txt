@@ -64,3 +64,7 @@ hmsgOps(s, pk, mLen) := slhVerify ops start ..< let dg
 -- M' as verify's dispatch lays it out at 0x82e (HmsgLayout.lean): the
 -- start of its `if go` block, up to setting the key
 mprimeOps(cLen, kOff) := runtime ops start@0 ..< assign key
+
+-- slhVerify whole (Compose.lean): its sections above, the words between them
+-- and the hypertree loop, every statement covered once
+slhVerifyProg := program slhVerify

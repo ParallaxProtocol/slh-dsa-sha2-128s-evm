@@ -32,6 +32,12 @@ string and hex literals). What model.txt can name, and how it becomes Lean:
         first statement of the block holding the end (the Kth such block in
         source order) or the one named (<: just after it), to the one named
         or (..<) just before it.
+    NAME := program F
+        function F whole, as a Lean function of the state (ProgTranslator):
+        each run of statements a section above covers becomes that section,
+        run; word lets and assignments between them (mload reads the
+        state); `for` loops of the form `for { let V := 0 } lt(V, N) {..}
+        {..}`. Anything else, or a section entered mid-way, is refused.
     NAME(P, ...) := F span let V [#N] .. assign W [#M]
         consecutive lets and assignments of one block, from the first named
         to the second, as one definition returning the last one's variable.
@@ -630,6 +636,161 @@ class OpsTranslator:
         return out
 
 
+PROGRAM = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:=\s*program\s+(?P<fn>\w+)\s*$")
+
+
+class ProgExpr(Translator):
+    """A word expression inside a program: mload reads the state's memory."""
+
+    def e(self, x):
+        if x[0] == "call" and x[1] == "mload":
+            return f"(Layout.mword st.mem {self.e(x[2][0])})"
+        if x[0] == "call" and x[1] in ("calldataload", "calldatasize"):
+            raise YulError(f"line {x[3]}: {x[1]} in a program's value")
+        return super().e(x)
+
+
+def assigned_names(block, out):
+    """The names a block assigns (not lets), nested blocks included."""
+    for st in walk(block):
+        if st[0] == "assign":
+            out += st[2]
+    return out
+
+
+class ProgTranslator:
+    """A whole function as a Lean function of the state, made of the memory
+    sections model.txt names (each run of statements a section covers
+    becomes `Layout.run` of it, its lets bound after it), word lets and
+    assignments (mload reads the state's memory), and `for` loops of the
+    form `for { let V := 0 } lt(V, N) { ... V := add(V, 1) ... } { ... }`
+    (a recursive definition run N times, checking the condition each time,
+    as the loop does). Every statement must be one of these, and every
+    statement a section covers must be covered by exactly one: the program
+    is the function, tiled by its sections. The flag f is the sections'
+    own (each hash call taken to succeed) and may not appear elsewhere."""
+
+    def __init__(self, known, sections, name):
+        self.known = known
+        self.sections = sections
+        self.name = name
+        self.defs = []
+        self.nloops = 0
+
+    def expr(self, e):
+        fv = free_vars(e, [])
+        if "f" in fv:
+            raise YulError(f"the flag f in a program's value")
+        return ProgExpr(self.known).e(e)
+
+    def section_at(self, block, i):
+        for sec in self.sections:
+            if sec["block"] is block:
+                if sec["i1"] == i:
+                    return sec
+                if sec["i1"] < i <= sec["i2"]:
+                    raise YulError(f"line {block[2][i][1]}: a program enters a section mid-way")
+        return None
+
+    def stmts(self, block, ind, scope):
+        """Lean lines for a block's statements; scope: the word names bound."""
+        lines, i, st = [], 0, block[2]
+        locals_ = []
+        while i < len(st):
+            sec = self.section_at(block, i)
+            if sec:
+                for v in sec["vals"]:
+                    if v not in scope:
+                        raise YulError(f"section {sec['name']}: {v} isn't bound where it runs")
+                lines.append(f"{ind}let st := Layout.run H cd s.toNat st ({sec['name']} {' '.join(sec['vals'])})")
+                for l in sec["lets"]:
+                    lines.append(ind + l.strip())
+                    v = l.split()[1]
+                    scope.add(v)
+                    locals_.append(v)
+                i = sec["i2"] + 1
+                continue
+            x = st[i]
+            if x[0] in ("let", "assign") and len(x[2]) == 1:
+                v = x[2][0]
+                if v == "f":
+                    raise YulError(f"line {x[1]}: the flag f outside a section")
+                if x[0] == "assign" and v not in scope:
+                    raise YulError(f"line {x[1]}: {v} assigned but not bound")
+                val = self.expr(x[3]) if x[3] is not None else lit(0)
+                lines.append(f"{ind}let {v} := {val}")
+                if x[0] == "let":
+                    scope.add(v)
+                    locals_.append(v)
+            elif x[0] == "for":
+                lines += self.loop(x, ind, scope)
+            else:
+                raise YulError(f"line {x[1]}: {x[0]} in a program, outside its sections")
+            i += 1
+        return lines, locals_
+
+    def loop(self, x, ind, scope):
+        _, line, init, cond, post, body = x
+        if len(init[2]) != 1 or init[2][0][0] != "let" or len(init[2][0][2]) != 1 or init[2][0][3] != ("num", 0, "0"):
+            raise YulError(f"line {line}: a loop whose init isn't `let V := 0`")
+        v = init[2][0][2][0]
+        if not (cond[0] == "call" and cond[1] == "lt" and cond[2][0] == ("var", v) and cond[2][1][0] == "num"):
+            raise YulError(f"line {line}: a loop whose condition isn't lt({v}, N)")
+        n = cond[2][1][1]
+        incs = [t for t in post[2] if t[0] == "assign" and v in t[2]]
+        if len(incs) != 1 or incs[0][3][:3] != ("call", "add", [("var", v), ("num", 1, "1")]) and \
+                not (incs[0][3][0] == "call" and incs[0][3][1] == "add" and incs[0][3][2] == [("var", v), ("num", 1, "1")]):
+            raise YulError(f"line {line}: a loop that doesn't step {v} by 1 once")
+        if v in assigned_names(body, []):
+            raise YulError(f"line {line}: the loop's body assigns {v}")
+        carried = [v] + [w for w in dict.fromkeys(assigned_names(post, [])) if w != v]
+        for w in carried[1:]:
+            if w not in scope:
+                raise YulError(f"line {line}: the loop carries {w}, not bound before it")
+        k = self.nloops
+        self.nloops += 1
+        lname = f"{self.name}Loop{k}"
+        sub = set(scope) | set(carried)
+        body_lines, _ = self.stmts(body, "    ", set(sub))
+        post_lines, _ = self.stmts(post, "    ", set(sub))
+        # the outer words the loop reads, passed as parameters
+        text = "\n".join(body_lines + post_lines + [self.expr(cond)])
+        outer = sorted(w for w in scope if w not in carried and w != "s"
+                       and re.search(r"(?<![\w.])" + re.escape(w) + r"(?![\w])", text))
+        tup = ", ".join(carried)
+        ty = " × ".join(["Layout.St"] + ["BitVec 256"] * len(carried))
+        d = [f"/-- The loop at line {line} of {self.name}'s function: at most {n} turns, as `lt({v}, {n})`",
+             f"with {v} from 0 stepped by 1 allows, each checking the condition. -/",
+             f"def {lname} (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (s{''.join(' ' + w for w in outer)} : BitVec 256) :",
+             f"    Nat → Layout.St → {' → '.join(['BitVec 256'] * len(carried))} → {ty}",
+             f"  | 0, st, {tup} => (st, {tup})",
+             f"  | fuel + 1, st, {tup} =>",
+             f"    if {self.expr(cond)} = 0 then (st, {tup}) else"]
+        d += body_lines + post_lines
+        d.append(f"    {lname} H cd s{''.join(' ' + w for w in outer)} fuel st {' '.join(carried)}")
+        d.append("")
+        self.defs += d
+        return [f"{ind}let {v} := (0 : BitVec 256)",
+                f"{ind}let (st, {tup}) := {lname} H cd s{''.join(' ' + w for w in outer)} {n} st {' '.join(carried)}"]
+
+    def function(self, f):
+        _, line, fname, params, rets, body = f
+        if len(rets) != 1:
+            raise YulError(f"program {self.name}: {fname} must return one value")
+        if "s" not in params:
+            raise YulError(f"program {self.name}: {fname} has no signature offset s")
+        scope = set(params) | set(rets)
+        lines = [f"  let {rets[0]} := (0 : BitVec 256)"]
+        body_lines, _ = self.stmts(body, "  ", scope)
+        lines += body_lines
+        lines.append(f"  (st, {rets[0]})")
+        head = [f"/-- `function {fname}` (line {line}) whole, as its sections, words and loop: the",
+                f"state it leaves and its return value. -/",
+                f"def {self.name} (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (st : Layout.St)"
+                f" ({' '.join(params)} : BitVec 256) : Layout.St × BitVec 256 :="]
+        return self.defs + head + lines + [""]
+
+
 SPEC_LINE = re.compile(
     r"""^(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:\[(?P<n>\d+)\])?(?:\((?P<params>[^)]*)\))?\s*:=\s*
         (?:function\s+(?P<fn>\w+)
@@ -646,9 +807,17 @@ def generate():
     scopes = {"runtime": runtime, **{n: f[5] for n, f in fns.items()}}
     known = {}
     out = []
+    sections = []
     for raw in SPEC.read_text().splitlines():
         line = raw.split("--", 1)[0].strip()
         if not line:
+            continue
+        pm = PROGRAM.match(line)
+        if pm:
+            f = fns.get(pm.group("fn"))
+            if f is None:
+                raise YulError(f"model.txt: no function {pm.group('fn')}")
+            out += ProgTranslator(known, sections, pm.group("name")).function(f)
             continue
         op = OPS.match(line)
         if op:
@@ -689,6 +858,8 @@ def generate():
                 i2 -= 1
             ot = OpsTranslator(known, params, name)
             items = ot.stmts(top[i1:i2 + 1], [])
+            sections.append({"name": name, "block": cands[0], "i1": i1, "i2": i2,
+                             "vals": [p for p in params if p != "s"], "lets": list(ot.lets)})
             vals = [p for p in params if p != "s"]
             ps = lean_params(vals, ot.t.uses)
             args = " ".join(vals)

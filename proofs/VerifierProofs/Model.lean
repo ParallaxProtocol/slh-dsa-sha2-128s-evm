@@ -1287,4 +1287,45 @@ def mprimeOpsSeg0 (cLen kOff : BitVec 256) : List Layout.Op :=
 def mprimeOps (cLen kOff : BitVec 256) : List Layout.Op :=
   mprimeOpsSeg0 cLen kOff
 
+/-- The loop at line 1068 of slhVerifyProg's function: at most 7 turns, as `lt(layer, 7)`
+with layer from 0 stepped by 1 allows, each checking the condition. -/
+def slhVerifyProgLoop0 (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (s : BitVec 256) :
+    Nat → Layout.St → BitVec 256 → BitVec 256 → BitVec 256 → BitVec 256 → Layout.St × BitVec 256 × BitVec 256 × BitVec 256 × BitVec 256
+  | 0, st, layer, sp, leaf, tree => (st, layer, sp, leaf, tree)
+  | fuel + 1, st, layer, sp, leaf, tree =>
+    if (Evm.lt layer (7 : BitVec 256)) = 0 then (st, layer, sp, leaf, tree) else
+    let lb := ((layer <<< 168) ||| (tree <<< 104))
+    let dd := (wotsDigits ((Layout.mword st.mem (0x56 : BitVec 256)) >>> 128))
+    let st := Layout.run H cd s.toNat st (chainOps sp lb leaf dd)
+    let e := (((dd <<< 116) &&& (0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f000000000000000000000000000000000 : BitVec 256)) ||| ((dd >>> 8) &&& (0x00000000000000000000000000000000f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0 : BitVec 256)))
+    let e := ((e &&& (0x8080808080808080808080808080808080808080808080808080808080808080 : BitVec 256)) ^^^ ((e &&& (0x7070707070707070707070707070707070707070707070707070707070707070 : BitVec 256)) + (0x1313131313131313131313131313131313131313131313131313131313131313 : BitVec 256)))
+    let st := Layout.run H cd s.toNat st (authOps lb leaf)
+    let tw := ((lb >>> 64) ||| (0x200000000 : BitVec 256))
+    let layer := (layer + (1 : BitVec 256))
+    let sp := (sp + (704 : BitVec 256))
+    let leaf := (tree &&& (0x1ff : BitVec 256))
+    let tree := (tree >>> 9)
+    slhVerifyProgLoop0 H cd s fuel st layer sp leaf tree
+
+/-- `function slhVerify` (line 199) whole, as its sections, words and loop: the
+state it leaves and its return value. -/
+def slhVerifyProg (H : List Mem.Byte → List Mem.Byte) (cd : Mem.Mem) (st : Layout.St) (pk mLen s : BitVec 256) : Layout.St × BitVec 256 :=
+  let ok := (0 : BitVec 256)
+  let st := Layout.run H cd s.toNat st (hmsgOps pk mLen)
+  let dg := (Layout.mword st.mem (0x7fe : BitVec 256))
+  let md := (dg >>> 88)
+  let idxTree := ((dg >>> 32) &&& (0x3fffffffffffff : BitVec 256))
+  let idxLeaf := ((dg >>> 16) &&& (0x1ff : BitVec 256))
+  let st := Layout.run H cd s.toNat st (forsOps pk md idxTree idxLeaf)
+  let seedWord := ((pk >>> 128) <<< 128)
+  let fb := (((idxTree <<< 104) ||| ((3 : BitVec 256) <<< 96)) ||| (idxLeaf <<< 64))
+  let st := Layout.run H cd s.toNat st (wSeedOps seedWord)
+  let tree := idxTree
+  let leaf := idxLeaf
+  let sp := (s + (2928 : BitVec 256))
+  let layer := (0 : BitVec 256)
+  let (st, layer, sp, leaf, tree) := slhVerifyProgLoop0 H cd s 7 st layer sp leaf tree
+  let ok := (Evm.eq ((Layout.mword st.mem (0x56 : BitVec 256)) >>> 128) (pk &&& (0xffffffffffffffffffffffffffffffff : BitVec 256)))
+  (st, ok)
+
 end Model

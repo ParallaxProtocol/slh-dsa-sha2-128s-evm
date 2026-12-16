@@ -88,6 +88,9 @@ def step (H : List Byte → List Byte) (cd : Mem) (s : Nat) (st : St) : Op → S
       else { st with ok := false }
     | none => { st with ok := false }
 
+/-- `mload(a)`: the word at a. -/
+def mword (m : Mem) (a : BitVec 256) : BitVec 256 := Bytecode.ofBytes (rd m a.toNat 32)
+
 def run (H : List Byte → List Byte) (cd : Mem) (s : Nat) (st : St) (ops : List Op) : St :=
   ops.foldl (step H cd s) st
 
